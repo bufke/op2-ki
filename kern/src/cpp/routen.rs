@@ -91,7 +91,9 @@ pub fn routen_raster(r: &Raster, start: (i32, i32), ziel: (i32, i32)) -> Vec<Rou
         if out.len() >= MAX_ROUTEN { break; }
         let Some(w) = dijkstra(r, &strafe, start, ziel) else { break };
         let l = laenge(&w);
-        let mitte = &w[4.min(w.len())..w.len().saturating_sub(10)];
+        // kurze Wege (< 14 Kacheln, z. B. dicht benachbarte Basen bei 8 Spielern): leere Mitte statt Bereichsfehler
+        let von = 4.min(w.len());
+        let mitte = &w[von..w.len().saturating_sub(10).max(von)];
         if let Some(k) = out.first() {
             if l > 1.8 * k.laenge { break; }
             let geteilt = mitte.iter().filter(|&&(x, y)| nah[(y * r.b + x) as usize]).count();
