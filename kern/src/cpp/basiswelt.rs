@@ -11,6 +11,10 @@ use super::*;
 pub enum Sicht {
     /// alle (Schritt 6.2: so wie bisher)
     Alles,
+    /// nur die Einheiten der Basis k nach der Zuordnung (zweitbasis::Zuordnung); andere Spieler unveraendert.
+    /// Schritt 6.3: vorhanden, noch nicht eingeschaltet -- die Bereiche der Startbasis fuehren die Erzrouten, Reparatur und
+    /// Bauplaetze der Zweitbasen noch mit; scharf erst, wenn jede Basis ihre Bereiche selbst laeuft (6.4).
+    Basis(usize, super::zweitbasis::Zuordnung),
 }
 
 pub struct BasisWelt<'a> {
@@ -20,10 +24,11 @@ pub struct BasisWelt<'a> {
 
 impl<'a> BasisWelt<'a> {
     pub fn neu(innen: &'a mut dyn Welt, art: Sicht) -> Self { BasisWelt { innen, art } }
-    /// Einheiten des Spielers `_p`, die die Basis sieht
-    fn sicht(&self, _p: i32, v: Vec<Id>) -> Vec<Id> {
+    /// Einheiten des Spielers `p`, die die Basis sieht
+    fn sicht(&self, p: i32, v: Vec<Id>) -> Vec<Id> {
         match self.art {
             Sicht::Alles => v,
+            Sicht::Basis(k, a) => if p != a.spieler { v } else { v.into_iter().filter(|&u| a.basisVon(&*self.innen, u) == k).collect() },
         }
     }
 }

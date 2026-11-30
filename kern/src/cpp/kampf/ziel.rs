@@ -29,11 +29,15 @@ pub fn inGruppeG(welt: &mut dyn Welt, g: Gruppe, id: i32) -> bool {
 /// Zielreihenfolge: Zentrale, Strukturfabrik, Kraftwerke, Fahrzeugfabrik, Rest -- je Stufe das naechste.
 pub fn angriffZielWaehlen(welt: &mut dyn Welt, z: &Zustand, vonX: i32, vonY: i32, stufe: &mut i32) -> Id {
     let mut beste: Id = 0; let mut besterD = 1 << 30; *stufe = -1;
+    // Mehrere Gegner (op2-ki#5): erst nur beim Hauptfeind suchen, sonst wechselte das Ziel je nach Ort der Truppe
+    // (Basis, Aufmarschpunkt, Truppenmitte) zwischen den Gegnern hin und her.
+    for (durchgang, nur) in [if z.hauptfeind > 0 { z.hauptfeind - 1 } else { -1 }, -1].into_iter().enumerate() {
+    if beste != 0 || (durchgang == 1 && z.hauptfeind <= 0) { break; }   // ohne Hauptfeind: ein Durchgang ueber alle (wie bisher)
     let mut s2 = 0usize;
     while s2 < 5 && beste == 0 {
         let mut p = 0;
         while p < welt.NoPlayers() {
-            if p == z.spieler || welt.IsAlliedTo(z.spieler, p) { p += 1; continue; }
+            if p == z.spieler || welt.IsAlliedTo(z.spieler, p) || (nur >= 0 && p != nur) { p += 1; continue; }
             if s2 < 4 {
                 for k in 0..4 {
                     if STUFE[s2][k] == mapNone { continue; }
@@ -57,6 +61,7 @@ pub fn angriffZielWaehlen(welt: &mut dyn Welt, z: &Zustand, vonX: i32, vonY: i32
             p += 1;
         }
         s2 += 1;
+    }
     }
     beste
 }

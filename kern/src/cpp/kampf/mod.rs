@@ -19,7 +19,7 @@ mod fuehrung;
 mod zermuerben;
 mod marsch;
 mod pluendern;
-pub use pluendern::pluendern;
+pub use pluendern::{pluendern, zugFortsetzen};
 
 const GRUPPE_MAX: i32 = 32; // FREMD aus Zeile 3934
 const SCAN_TAKT: i32 = 200; // FREMD aus Zeile 979

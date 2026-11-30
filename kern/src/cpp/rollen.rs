@@ -146,6 +146,11 @@ impl Rolle for Pluenderer {
     fn kampfplanung(&self, welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i32, tl: &mut super::kampf::Truppenlage) {
         super::kampf::pluendern(welt, z, l, t, tl);
     }
+    /// Raubzug: nach dem zerstoerten Ziel das naechste Wirtschaftsziel oder heim, dann die Truppenfuehrung des Standards
+    fn truppe(&self, welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i32) -> super::kampf::Truppenlage {
+        super::kampf::zugFortsetzen(welt, z);
+        super::kampf::truppenfuehrung(welt, z, l, t)
+    }
 }
 
 /// Rolle nach Nummer (Befehl/Parameter `rolle`): 1 aggressiv, 2 defensiv, 3 Kolonie, 4 Pluenderer, sonst die Standardrolle

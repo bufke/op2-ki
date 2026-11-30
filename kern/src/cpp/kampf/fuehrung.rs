@@ -681,6 +681,8 @@ fn abbruchGrund(welt: &mut dyn Welt, z: &mut Zustand, na: i32, nw: &mut i32) -> 
     }
     // Befehl der Mission: Rueckzug ab Verlustanteil, Ueberfall/Ziel -> nach dem Ziel heim
     if abbruch.is_none() { let mut n = 0; let jetzt = angriffWert(welt, z, &mut n); abbruch = super::super::befehl::abbruch(welt, z, jetzt); }
+    // Rolle Pluenderer (kampf/pluendern.rs): Ziel zerstoert, kein lohnendes Folgeziel
+    if abbruch.is_none() && z.pluenderHeim != 0 { z.pluenderHeim = 0; abbruch = Some("Pluendern: kein lohnendes Folgeziel -- heim"); }
     // Rust (Truppnetz): der gewaehlte Plan -- Rueckzug unter der Verlustschwelle, nach dem Ziel heim (wenn nicht weiter)
     if abbruch.is_none() && z.planAn != 0 && z.angriffArt == 2 {
         let mut jetzt = 0;

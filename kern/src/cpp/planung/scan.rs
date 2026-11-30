@@ -76,6 +76,8 @@ pub(super) fn feindScannen(welt: &mut dyn Welt, z: &mut Zustand) -> FeindScan {
     let (mut bestW, mut bestT, mut bestWf) = (0i32, 0i32, 0i32);
     z.feindPosN = 0; z.feindMinD2 = 1 << 30;
     let par_ = PAR(z.spieler);
+    // je Gegner: Armee, Gebaeude (Anzahl, Koordinatensummen), Fabriken, Tuerme -- bei mehreren Gegnern zaehlt der Hauptfeind
+    let mut je = [[0i32; 6]; 8];
     let mut p = 0;
     while p < welt.NoPlayers() {
         if p == z.spieler || welt.IsAlliedTo(z.spieler, p) { p += 1; continue; }
@@ -83,7 +85,7 @@ pub(super) fn feindScannen(welt: &mut dyn Welt, z: &mut Zustand) -> FeindScan {
             if !welt.IsLive(u) { continue; }
             let w = kampfWert(welt, u);
             if w == 0 { continue; }
-            armee += w;
+            je[p as usize & 7][0] += w;
             if w > bestW { bestW = w; bestT = welt.GetType(u); bestWf = welt.GetWeapon(u); }
             let lo = welt.Location(u);
             let ux = edX(welt, z, lo);
@@ -101,12 +103,34 @@ pub(super) fn feindScannen(welt: &mut dyn Welt, z: &mut Zustand) -> FeindScan {
             for b in welt.PlayerBuildingEnum(p, ty) {
                 if !welt.IsLive(b) { continue; }
                 let lo = welt.Location(b);
-                geb += 1; gx += edX(welt, z, lo); gy += edY(welt, z, lo);
-                if ty == mapVehicleFactory { fabriken += 1; }
-                if ty == mapGuardPost { wt += 1; } // verteidigen nur -- kein Angriffswert
+                let e = &mut je[p as usize & 7];
+                e[1] += 1; e[2] += edX(welt, z, lo); e[3] += edY(welt, z, lo);
+                if ty == mapVehicleFactory { e[4] += 1; }
+                if ty == mapGuardPost { e[5] += 1; } // verteidigen nur -- kein Angriffswert
             }
         }
         p += 1;
+    }
+    // Hauptfeind (op2-ki#5): bei einem Gegner mit Gebaeuden genau der (Duell: alles wie bisher). Bei mehreren war das
+    // Feindbild die Summe aller Gegner und feindX/Y ihr gemeinsamer Schwerpunkt -- ein Punkt im Niemandsland, gegen den
+    // Aufmarsch, Wartezone und Turmfront gerichtet waren. Jetzt: der bisherige Hauptfeind, solange er Gebaeude hat,
+    // sonst der Gegner, dessen Gebaeude-Schwerpunkt unserer Basis am naechsten ist.
+    let mit_geb: Vec<usize> = (0..8).filter(|&q| je[q][1] > 0).collect();
+    if mit_geb.len() > 1 {
+        let alt = z.hauptfeind - 1;
+        if !(alt >= 0 && je[alt as usize & 7][1] > 0) {
+            let d = |q: usize| { let (x, y) = (je[q][2] / je[q][1], je[q][3] / je[q][1]); (x - z.bx).pow(2) + (y - z.by).pow(2) };
+            let neu = *mit_geb.iter().min_by_key(|&&q| d(q)).unwrap();
+            z.hauptfeind = neu as i32 + 1;
+            let (x, y) = (je[neu][2] / je[neu][1], je[neu][3] / je[neu][1]);
+            melde(welt, z, "kampf", mapNone, x, y, &format!("Hauptfeind Spieler {} (Basis bei {},{}, {} Gebaeude, Armee {}) von {} Gegnern mit Gebaeuden",
+                  neu, x, y, je[neu][1], je[neu][0], mit_geb.len()));
+        }
+        let e = je[(z.hauptfeind - 1) as usize & 7];
+        armee = e[0]; geb = e[1]; gx = e[2]; gy = e[3]; fabriken = e[4]; wt = e[5];
+    } else {
+        z.hauptfeind = 0;
+        for e in je.iter() { armee += e[0]; geb += e[1]; gx += e[2]; gy += e[3]; fabriken += e[4]; wt += e[5]; }
     }
     FeindScan { armee, nah, nahN, geb, gx, gy, fabriken, wt, bestW, bestT, bestWf }
 }

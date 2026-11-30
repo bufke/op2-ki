@@ -6,6 +6,9 @@ use super::{GEBAEUDE, TECH_RAUMFAHRT, B_ZIEL};
 // ---------------------------------------------------------------------------------------------------
 // Anschluss / connection: Gebaeude ohne Verbindung zur Kommandozentrale per Roehre anschliessen.
 
+/// Roehrenkacheln je Runde fuer einen Turmanschluss (siehe anschliessen)
+const TURM_STUECK: i32 = 4;
+
 /// C++: bool angeschlossen(UnitEx u)  (op2_ki.hpp:3058)
 pub fn angeschlossen(welt: &mut dyn Welt, u: Id) -> bool { welt.HasPower(u) }
 
@@ -328,7 +331,9 @@ pub(super) fn loseErfassen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) -> Lo
             if typ == mapCommandCenter || (hatStutzen(welt, typ) && verbunden) { if nz < 64 { ziele[nz] = r; nz += 1; } continue; }
             if !hatStutzen(welt, typ) || nl >= 8 { continue; }
             // Nur fertige, ruhige Gebaeude: im Bau stehen sie auf Aktion 6, beschaeftigt und ohne Strom -- KEIN fehlender Anschluss.
-            if welt.GetCurAction(u) != moDone || welt.IsBusy(u) { continue; }
+            // Rust 2026-11-30 (op2-ki#1): mit dem Roehrennetz ist der Anschluss auch im Bau sichtbar; ein Gebaeude im Bau ohne
+            // Netz wird schon jetzt angeschlossen, sonst wartet es nach dem Aufbau ohne Personal (ml2_01: AdvancedLab 5000 Ticks).
+            if (welt.GetCurAction(u) != moDone || welt.IsBusy(u)) && (netz.is_none() || PAR(z.spieler).turmStueckAus >= 0.5) { continue; }
             lose[nl] = u; loseR[nl] = r; nl += 1;
         }
     }
@@ -354,8 +359,20 @@ pub(super) fn loseErfassen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) -> Lo
             lose[nl] = 0; loseR[nl] = r; nl += 1;
         }
     }
-    if nl == 0 {
+    if nl == 0 && PAR(z.spieler).turmStueckAus >= 0.5 {
         for (u, r) in tuerme { if nl >= 8 { break; } lose[nl] = u; loseR[nl] = r; nl += 1; }
+    } else if nl == 0 {
+        // Rust 2026-11-30 (op2-ki#1): je Runde nur der Turm mit dem kuerzesten Weg (ein Stueck, siehe TURM_STUECK), damit ein
+        // neues Gebaeude hoechstens ein Stueck lang wartet
+        let mut best: Option<(i32, Id, Rechteck)> = None;
+        for (u, r) in tuerme {
+            let mut wx = [0i16; MAX_WEG as usize];
+            let mut wy = [0i16; MAX_WEG as usize];
+            let n = wegSuchen(welt, z, &r, &ziele, nz as i32, &hin, nh, &mut wx, &mut wy, false);
+            let n = if n > 0 { n } else { i32::MAX };
+            if best.as_ref().is_none_or(|b| n < b.0) { best = Some((n, u, r)); }
+        }
+        if let Some((_, u, r)) = best { lose[nl] = u; loseR[nl] = r; nl += 1; }
     }
     Lose { hin, nh, ziele, nz, lose, loseR, nl, netz }
 }
@@ -412,7 +429,16 @@ pub(super) fn anschliessen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i3
         return;
     }
     let mut neu = 0;
+    // Turmroehren stueckweise (Rust 2026-11-30, Issue op2-ki#1): die BuildingGroup baut Roehren in Aufzeichnungsreihenfolge, und
+    // anschluss plant erst neu, wenn alle offenen Kacheln stehen. Ein langer Strang zu einem fernen Turm (ml2_01: zwei
+    // vorgegebene Wachtuerme, 86 Kacheln ab Tick 3) hielt so ueber 15 000 Ticks jedes neue Gebaeude ohne Anschluss -- das
+    // AdvancedLab blieb ohne Personal, Lynx wurde nie erforscht. Ein Turm bringt angeschlossen nur etwas mehr Schaden, ein
+    // Gebaeude ohne Anschluss gar nichts: deshalb je Runde nur ein kurzes Stueck vom Netz aus; danach kommen wartende
+    // Gebaeude zuerst (loseErfassen nimmt Tuerme nur, wenn keines wartet), dann das naechste Stueck.
+    let turm = lose[j] != 0 && typ == mapGuardPost && PAR(z.spieler).turmStueckAus < 0.5;
+    let mut gekappt = false;
     for i in 0..n as usize {
+        if turm && neu >= TURM_STUECK { gekappt = true; break; }
         let c = zelle(welt, z, wx[i] as i32, wy[i] as i32);
         if zelleRoehre(welt, c) { continue; }
         let mut schon = false;
@@ -440,6 +466,6 @@ pub(super) fn anschliessen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i3
         return;
     }
     melde(welt, z, "roehre", typ, loseR[j].x0, loseR[j].y0,
-          &format!("nicht angeschlossen (kein Strom bei {} frei) -- {} Roehrenkacheln aufgezeichnet, Weg {},{} -> {},{}",
-                   l.stromFrei, neu, wx[0], wy[0], wx[nn], wy[nn]));
+          &format!("nicht angeschlossen (kein Strom bei {} frei) -- {} Roehrenkacheln aufgezeichnet{}, Weg {},{} -> {},{}",
+                   l.stromFrei, neu, if gekappt { " (Turm: erstes Stueck)" } else { "" }, wx[0], wy[0], wx[nn], wy[nn]));
 }

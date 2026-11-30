@@ -163,6 +163,9 @@ impl Zustand {
     }
 }
 
+/// Nummer der gerade bearbeiteten Basis (Index fuer Speicher je Basis, z. B. Bebauungsplan, Wegefeld, Bezirke)
+pub fn basisNr(z: &Zustand) -> usize { (z.aktiveBasis.max(0) as usize).min(MAX_BASEN - 1) }
+
 /// Anzahl der Basen (mindestens die Startbasis)
 pub fn anzahlBasen(z: &Zustand) -> usize { (z.anzahlBasen.max(1) as usize).min(MAX_BASEN) }
 

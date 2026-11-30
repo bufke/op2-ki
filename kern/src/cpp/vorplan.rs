@@ -20,7 +20,8 @@ pub struct PlanPlatz { pub typ: i32, pub x0: i32, pub y0: i32, pub w: i32, pub h
 pub struct Plan { pub plaetze: Vec<PlanPlatz>, pub naechster: i32, pub gemeldet: i32 }
 
 thread_local! {
-    pub static PLAN: RefCell<[Plan; 8]> = RefCell::new(Default::default());
+    /// je Spieler und Basis (Basis = z.aktiveBasis)
+    pub static PLAN: RefCell<[[Plan; MAX_BASEN]; 8]> = RefCell::new(Default::default());
     /// Platzsuche ohne Reservierungen (Rueckfall, wenn sonst kein Platz frei ist)
     static AUSSETZEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -33,7 +34,7 @@ pub fn an(z: &Zustand) -> bool { PAR(z.spieler).vorplan >= 0.5 }
 /// Die reservierten Plaetze eines Spielers (fuer hindernisse()).
 pub fn reserviert(z: &Zustand) -> Vec<PlanPlatz> {
     if !an(z) || ausgesetzt() { return Vec::new(); }
-    PLAN.with(|p| p.borrow()[(z.spieler & 7) as usize].plaetze.clone())
+    PLAN.with(|p| p.borrow()[(z.spieler & 7) as usize][basisNr(z)].plaetze.clone())
 }
 
 /// Bedarf im Horizont: (Typ, Anzahl zusaetzlich). Grosse Gebaeude zuerst (sie sind am schwersten unterzubringen).
@@ -135,9 +136,10 @@ fn dichte(welt: &mut dyn Welt, hin: &[Rechteck], nh: i32, x0: i32, y0: i32, w: i
 pub fn planen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     if !an(z) { return; }
     let sp = (z.spieler & 7) as usize;
+    let b = basisNr(z);
     let t = welt.Tick();
-    if t < PLAN.with(|p| p.borrow()[sp].naechster) { return; }
-    PLAN.with(|p| { let mut p = p.borrow_mut(); p[sp].naechster = t + 2000; p[sp].plaetze.clear(); });
+    if t < PLAN.with(|p| p.borrow()[sp][b].naechster) { return; }
+    PLAN.with(|p| { let mut p = p.borrow_mut(); p[sp][b].naechster = t + 2000; p[sp][b].plaetze.clear(); });
     let pp = PAR(z.spieler);
     let r = pp.vorplanRadius as i32;
     let kachel = pp.roehreKachel;
@@ -172,7 +174,7 @@ pub fn planen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
         }
     }
     planMelden(welt, z, sp, t, &neu, &fehlt);
-    PLAN.with(|p| p.borrow_mut()[sp].plaetze = neu);
+    PLAN.with(|p| p.borrow_mut()[sp][b].plaetze = neu);
 }
 
 /// Ziele der Roehre: Netzgebaeude (wie anschluss())
@@ -260,7 +262,8 @@ fn roehreGenau(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, g: Groesse, mut k
 
 /// Plan in die Spur (alle 10000 Ticks oder wenn ein Platz fehlt)
 fn planMelden(welt: &mut dyn Welt, z: &mut Zustand, sp: usize, t: i32, neu: &[PlanPlatz], fehlt: &[i32]) {
-    let gemeldet = PLAN.with(|p| p.borrow()[sp].gemeldet);
+    let b = basisNr(z);
+    let gemeldet = PLAN.with(|p| p.borrow()[sp][b].gemeldet);
     if gemeldet == 0 || t - gemeldet >= 10000 || !fehlt.is_empty() && selten(welt, z, 27, 4000) {
         let mut txt = String::new();
         for q in neu.iter() { txt.push_str(&format!("{} {},{}; ", name(welt, q.typ), q.x0, q.y0)); }
@@ -268,7 +271,7 @@ fn planMelden(welt: &mut dyn Welt, z: &mut Zustand, sp: usize, t: i32, neu: &[Pl
         for &ft in fehlt.iter() { f.push_str(&format!("{} ", name(welt, ft))); }
         melde(welt, z, "plan", mapNone, z.bx, z.by, &snp(format!("Bebauungsplan: {} Plaetze reserviert ({}){}", neu.len(), txt,
               if f.is_empty() { String::new() } else { format!(" -- kein Platz fuer: {}", f) }), 400));
-        PLAN.with(|p| p.borrow_mut()[sp].gemeldet = t);
+        PLAN.with(|p| p.borrow_mut()[sp][b].gemeldet = t);
     }
 }
 
@@ -277,8 +280,9 @@ fn planMelden(welt: &mut dyn Welt, z: &mut Zustand, sp: usize, t: i32, neu: &[Pl
 pub fn ausPlan(welt: &mut dyn Welt, z: &Zustand, typ: i32) -> Option<(i32, i32)> {
     if !an(z) { return None; }
     let sp = (z.spieler & 7) as usize;
+    let b = basisNr(z);
     let g = grundflaeche(welt, typ);
-    let liste = PLAN.with(|p| p.borrow()[sp].plaetze.clone());
+    let liste = PLAN.with(|p| p.borrow()[sp][b].plaetze.clone());
     let mut wahl: Vec<(i32, usize)> = Vec::new();
     for (i, q) in liste.iter().enumerate() {
         if q.w != g.w || q.h != g.h { continue; }
@@ -301,11 +305,11 @@ pub fn ausPlan(welt: &mut dyn Welt, z: &Zustand, typ: i32) -> Option<(i32, i32)>
         }
         let mut gr: &'static str = "";
         if !platzFrei(welt, z, q.x0, q.y0, g.w, g.h, &hin, k as i32, &mut gr) { continue; }
-        PLAN.with(|p| { p.borrow_mut()[sp].plaetze.remove(i); });
+        PLAN.with(|p| { p.borrow_mut()[sp][b].plaetze.remove(i); });
         return Some((q.x0, q.y0));
     }
     None
 }
 
 /// Plan beim naechsten Schritt neu aufstellen (ein Gebaeude hat sich ausserhalb des Plans einen Platz genommen).
-pub fn neuPlanen(z: &Zustand) { PLAN.with(|p| p.borrow_mut()[(z.spieler & 7) as usize].naechster = 0); }
+pub fn neuPlanen(z: &Zustand) { PLAN.with(|p| p.borrow_mut()[(z.spieler & 7) as usize][basisNr(z)].naechster = 0); }

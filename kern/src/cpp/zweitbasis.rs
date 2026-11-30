@@ -72,27 +72,94 @@ pub fn gruppeAm(z: &Zustand, x: i32, y: i32) -> Id {
     z.bau
 }
 
+/// Zuordnung Einheit -> Basis (Basen als Instanzen, Schritt 6.3, DOKU/basis-instanz.md): Basis 0 ist die Startbasis,
+/// Basis k+1 die unabhaengige zweite Basis k (Missionsmodus, Aussenposten Groesse 4). Eine Momentaufnahme der Zweitbasen
+/// eines Spielers; daraus lesen die Sicht einer Basis (basiswelt.rs, `Sicht::Basis`) und die spielerweiten Bereiche
+/// (Lage, Personal, Kampf), wem eine Einheit gehoert. Automatische Zweitbasen (Groesse 0) laufen noch ueber die Bereiche
+/// der Startbasis und gehoeren ihr (bis 6.4).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Zuordnung {
+    pub spieler: i32,
+    /// Versatz Engine -> Editor-Kacheln (wie edX/edY)
+    ux: i32,
+    uy: i32,
+    posten: [Option<Posten>; MAX_ZB],
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Posten {
+    x: i32,
+    y: i32,
+    /// ab dem Konvoi (Phase 2): was im Umkreis steht, gehoert ihr
+    gebiet: bool,
+    /// eigene Einheiten: Strukturfabrik, Fahrzeugfabrik, Earthworker, Robo-Miner, Spinne, zwei ConVecs
+    eigene: [Id; 7],
+    /// bestellt, noch nicht zugeordnet: ConVec/Earthworker mit hoeherer Nummer als beim Auftrag (0 = keiner offen)
+    cvWarte: [i32; 2],
+    ewWarte: i32,
+}
+
+impl Zuordnung {
+    /// Momentaufnahme fuer den Spieler von `z`
+    pub fn von(z: &Zustand) -> Zuordnung {
+        let mut a = Zuordnung { spieler: z.spieler, ux: z.ux, uy: z.uy, ..Zuordnung::default() };
+        for k in 0..MAX_ZB {
+            let s = zb(z.spieler, k);
+            if s.groesse != 4 { continue; }
+            a.posten[k] = Some(Posten {
+                x: s.x, y: s.y, gebiet: s.phase >= 2,
+                eigene: [s.sf, s.vf, s.ew, s.rm, s.spinne, s.cv[0], s.cv[1]],
+                cvWarte: [0, 1].map(|j| if s.cv[j] == 0 { s.cvWarte[j] } else { 0 }),
+                ewWarte: if s.ew == 0 { s.ewWarte } else { 0 },
+            });
+        }
+        a
+    }
+    fn alle(&self) -> impl Iterator<Item = (usize, &Posten)> { self.posten.iter().enumerate().filter_map(|(k, p)| p.as_ref().map(|p| (k, p))) }
+    /// Zweitbasis, der die Einheit ausdruecklich gehoert (ihre eigenen Einheiten)
+    pub fn eigen(&self, u: Id) -> Option<usize> {
+        if u == 0 { return None; }
+        self.alle().find(|(_, p)| p.eigene.contains(&u)).map(|(k, _)| k)
+    }
+    /// Zweitbasis, fuer die die Einheit (Typ `ty`) bestellt ist, aber noch nicht zugeordnet
+    pub fn bestellt(&self, ty: i32, u: Id) -> Option<usize> {
+        self.alle().find(|(_, p)| (ty == mapConVec && p.cvWarte.iter().any(|&w| w > 0 && u > w)) || (ty == mapEarthworker && p.ewWarte > 0 && u > p.ewWarte)).map(|(k, _)| k)
+    }
+    /// Zweitbasis, in deren Umkreis (BASIS_UMKREIS) die Editor-Kachel liegt (ab dem Konvoi)
+    pub fn gebiet(&self, x: i32, y: i32) -> Option<usize> {
+        self.alle().find(|(_, p)| p.gebiet && (x - p.x).pow(2) + (y - p.y).pow(2) <= BASIS_UMKREIS * BASIS_UMKREIS).map(|(k, _)| k)
+    }
+    /// Zweitbasis, in deren Umkreis die Einheit steht
+    pub fn gebietVon(&self, welt: &dyn Welt, u: Id) -> Option<usize> {
+        if self.posten.iter().all(|p| p.is_none()) { return None; }
+        let lo = welt.Location(u);
+        self.gebiet(lo.x - self.ux, lo.y - self.uy)
+    }
+    /// Die Basis der Einheit: 0 = Startbasis, k+1 = zweite Basis k (eigene, bestellte, dann die im Umkreis)
+    pub fn basisVon(&self, welt: &dyn Welt, u: Id) -> usize {
+        if self.posten.iter().all(|p| p.is_none()) { return 0; }
+        self.eigen(u).or_else(|| self.bestellt(welt.GetType(u), u)).or_else(|| self.gebietVon(welt, u)).map(|k| k + 1).unwrap_or(0)
+    }
+}
+
 /// Fuer eine unabhaengige Basis bestellt, aber noch nicht zugeordnet (ConVec oder Earthworker mit hoeherer Nummer als beim
 /// Auftrag): die Hauptbasis nimmt sie nicht in ihre Gruppe. Einheiten aus der Gruppe der Hauptbasis zu holen liess das
 /// Original abstuerzen (0x42A13F im Gruppenbefehl, cm03 zweimal beim Bau-ConVec der Gruppe) -- die Basis baut ihre eigenen.
 pub fn reserviert(welt: &mut dyn Welt, z: &Zustand, u: Id) -> bool {
     let ty = welt.GetType(u);
-    (0..MAX_ZB).any(|k| { let s = zb(z.spieler, k); s.groesse == 4 && (
-        (ty == mapConVec && (0..2).any(|j| s.cv[j] == 0 && s.cvWarte[j] > 0 && u > s.cvWarte[j]))
-        || (ty == mapEarthworker && s.ew == 0 && s.ewWarte > 0 && u > s.ewWarte)) })
+    Zuordnung::von(z).bestellt(ty, u).is_some()
 }
 
 /// Steht die Einheit im Umkreis einer unabhaengigen Basis (ab dem Konvoi)? Ihre Strukturfabrik nimmt die Hauptbasis nie auf,
 /// auch nicht kurz, bevor die Basis sie zuordnet.
 pub fn amPosten(welt: &mut dyn Welt, z: &Zustand, u: Id) -> bool {
     let lo = welt.Location(u); let (x, y) = (edX(welt, z, lo), edY(welt, z, lo));
-    (0..MAX_ZB).any(|k| { let s = zb(z.spieler, k); s.groesse == 4 && s.phase >= 2 && (x - s.x).pow(2) + (y - s.y).pow(2) <= BASIS_UMKREIS * BASIS_UMKREIS })
+    Zuordnung::von(z).gebiet(x, y).is_some()
 }
 
 /// Gehoert die Einheit einer unabhaengigen Basis? Dann nimmt die Hauptbasis sie nicht in ihre Gruppe und nutzt sie nicht.
 pub fn gehoertBasis(z: &Zustand, u: Id) -> bool {
-    if u == 0 { return false; }
-    (0..MAX_ZB).any(|k| { let s = zb(z.spieler, k); s.groesse == 4 && (s.sf == u || s.vf == u || s.ew == u || s.rm == u || s.spinne == u || s.cv.contains(&u)) })
+    Zuordnung::von(z).eigen(u).is_some()
 }
 
 /// Hoechstzahl Zweitbasen je Spieler (PAR zbAnzahl wird darauf begrenzt)
@@ -953,5 +1020,38 @@ pub fn spinnenSchritt(welt: &mut dyn Welt, z: &mut Zustand) {
         welt.DoProduce(af, mapSpider, mapNone);
         let lo = welt.Location(af); let (x, y) = (edX(welt, z, lo), edY(welt, z, lo));
         melde(welt, z, "reparatur", mapSpider, x, y, &format!("Spinne in Auftrag ({} von {}: zwei fuer die Hauptbasis, eine je zweite Basis ohne Fabrik)", daheim + 1, soll));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn zuordnung_der_zweitbasen() {
+        zuruecksetzen_zweitbasis();
+        let mut z = Zustand::null();
+        z.spieler = 1;
+        // Groesse 0 (automatische Zweitbasis): gehoert noch der Startbasis
+        setze(1, 0, Zb { groesse: 0, phase: 2, x: 10, y: 10, sf: 7, ..Zb::default() });
+        // Groesse 4 im Konvoi: eigene Strukturfabrik 8, ConVec 2 bestellt ab Nummer 50
+        setze(1, 2, Zb { groesse: 4, phase: 2, x: 100, y: 100, sf: 8, cv: [9, 0], cvWarte: [40, 50], ..Zb::default() });
+        let a = Zuordnung::von(&z);
+        assert_eq!(a.eigen(7), None);
+        assert_eq!(a.eigen(8), Some(2));
+        assert_eq!(a.eigen(9), Some(2));
+        assert_eq!(a.eigen(0), None);
+        assert_eq!(a.bestellt(mapConVec, 51), Some(2));
+        assert_eq!(a.bestellt(mapConVec, 45), None, "ConVec 1 ist schon zugeordnet, sein Auftrag zaehlt nicht mehr");
+        assert_eq!(a.bestellt(mapEarthworker, 51), None);
+        assert_eq!(a.gebiet(110, 120), Some(2));
+        assert_eq!(a.gebiet(10, 10), None);
+        assert!(gehoertBasis(&z, 8) && !gehoertBasis(&z, 7));
+        // vor dem Konvoi kein Gebiet
+        setze(1, 2, Zb { groesse: 4, phase: 1, x: 100, y: 100, ..Zb::default() });
+        assert_eq!(Zuordnung::von(&z).gebiet(100, 100), None);
+        // andere Spieler sehen nichts davon
+        z.spieler = 2;
+        assert_eq!(Zuordnung::von(&z).gebiet(100, 100), None);
+        zuruecksetzen_zweitbasis();
     }
 }

@@ -394,6 +394,12 @@ pub struct Zustand {
     pub basen: [super::basis::Basis; super::basis::MAX_BASEN],
     pub anzahlBasen: i32,
     pub aktiveBasis: i32,
+    /// Rolle Pluenderer (kampf/pluendern.rs): Ziel des laufenden Raubzugs (0 keiner); 1 = heimkehren (kein lohnendes Folgeziel)
+    pub pluenderZiel: Id,
+    pub pluenderHeim: i32,
+    /// Hauptfeind bei mehreren Gegnern (Spieler + 1, 0 = keiner): Feindbild (feindX/Y, Armee, Gebaeude, Tuerme) und
+    /// Angriffsziel beziehen sich auf ihn, nicht auf den Schwerpunkt aller Gegner (Rust 2026-11-30, op2-ki#5).
+    pub hauptfeind: i32,
 }
 impl Zustand {
     /// Alles 0 (wie die statische Speicherung in der Mission).

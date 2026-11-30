@@ -139,6 +139,9 @@ pub struct Parameter {
     pub eroeffLabor: f64,
     /// [Test, nicht fuers Spiel] Messschalter (nicht fuer das Spiel): Eroeffnung aus, um das alte Verhalten im Duell zu vergleichen (0 = Eroeffnung an)
     pub eroeffAus: f64,
+    /// [Test, nicht fuers Spiel] Messschalter: Roehrenanschluss wie vor 2026-11-30 (Turmroehren in einem Stueck, Gebaeude erst
+    /// fertig angeschlossen), um das alte Verhalten im Duell zu vergleichen (0 = neu, op2-ki#1)
+    pub turmStueckAus: f64,
     /// Eroeffnung nur, wenn der frueheste Angriff (fruehe Wehr) bis zu diesem Tick kommt -- auf grossen Karten mit spaetem
     /// Angriff forscht die KI wie sonst (lernbar)
     pub eroeffBis: f64,
@@ -410,6 +413,7 @@ impl Default for Parameter {
             fwVorrang: 0.9,
             eroeffLabor: 80.0,
             eroeffAus: 0.0,
+            turmStueckAus: 0.0,
             eroeffBis: 25000.0,
             eroeffWarten: 3000.0,
             wacheRand: 5.0,

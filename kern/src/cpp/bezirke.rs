@@ -29,13 +29,14 @@ pub fn bezirk(typ: i32) -> Bezirk {
 struct Anker { mitte: (i32, i32), punkte: [Option<(i32, i32)>; 5], gemeldet: bool }
 
 thread_local! {
-    static ANKER: RefCell<[Option<Anker>; 8]> = const { RefCell::new([None; 8]) };
+    /// je Spieler und Basis (Basis = z.aktiveBasis)
+    static ANKER: RefCell<[[Option<Anker>; MAX_BASEN]; 8]> = const { RefCell::new([[None; MAX_BASEN]; 8]) };
     /// Roehrenachse je Bezirk: 0 keine, 1 aufgezeichnet, 2 liegt (der Mittelpunkt ist am Netz); dazu der Tick des Auftrags
-    static ACHSE: RefCell<[[u8; 5]; 8]> = const { RefCell::new([[0; 5]; 8]) };
-    static ACHSE_SEIT: RefCell<[i32; 8]> = const { RefCell::new([0; 8]) };
-    static EW_SEIT: RefCell<[i32; 8]> = const { RefCell::new([-100_000; 8]) };
+    static ACHSE: RefCell<[[[u8; 5]; MAX_BASEN]; 8]> = const { RefCell::new([[[0; 5]; MAX_BASEN]; 8]) };
+    static ACHSE_SEIT: RefCell<[[i32; MAX_BASEN]; 8]> = const { RefCell::new([[0; MAX_BASEN]; 8]) };
+    static EW_SEIT: RefCell<[[i32; MAX_BASEN]; 8]> = const { RefCell::new([[-100_000; MAX_BASEN]; 8]) };
 }
-pub fn zuruecksetzen_bezirke() { RAUM_RESERVE.with(|r| *r.borrow_mut() = [None; 8]); FESTUNG.with(|f| *f.borrow_mut() = [false; 8]); ANKER.with(|a| *a.borrow_mut() = [None; 8]); ACHSE.with(|a| *a.borrow_mut() = [[0; 5]; 8]); ACHSE_SEIT.with(|a| *a.borrow_mut() = [0; 8]); EW_SEIT.with(|a| *a.borrow_mut() = [-100_000; 8]); }
+pub fn zuruecksetzen_bezirke() { RAUM_RESERVE.with(|r| *r.borrow_mut() = [None; 8]); FESTUNG.with(|f| *f.borrow_mut() = [false; 8]); ANKER.with(|a| *a.borrow_mut() = [[None; MAX_BASEN]; 8]); ACHSE.with(|a| *a.borrow_mut() = [[[0; 5]; MAX_BASEN]; 8]); ACHSE_SEIT.with(|a| *a.borrow_mut() = [[0; MAX_BASEN]; 8]); EW_SEIT.with(|a| *a.borrow_mut() = [[-100_000; MAX_BASEN]; 8]); }
 
 /// Eignung eines Mittelpunkts: bebaubare Kacheln im 9x9-Feld, -1 = nicht (auf kurzem Weg) erreichbar
 fn eignung(welt: &mut dyn Welt, z: &Zustand, x: i32, y: i32, r: f64) -> i32 {
@@ -53,7 +54,7 @@ fn abw(a: f64, b: f64) -> f64 { let d = (a - b).rem_euclid(std::f64::consts::TAU
 /// Mittelpunkte der Bezirke (einmal je Basismitte)
 fn anker(welt: &mut dyn Welt, z: &mut Zustand) -> Anker {
     let sp = (z.spieler & 7) as usize;
-    if let Some(a) = ANKER.with(|a| a.borrow()[sp]) { if a.mitte == (z.bx, z.by) { return a; } }
+    if let Some(a) = ANKER.with(|a| a.borrow()[sp][basisNr(z)]) { if a.mitte == (z.bx, z.by) { return a; } }
     let (bx, by) = (z.bx, z.by);
     let (mut ex, mut ey) = (0.0f64, 0.0f64);
     feindRichtung(welt, z, bx, by, &mut ex, &mut ey);
@@ -95,14 +96,14 @@ fn anker(welt: &mut dyn Welt, z: &mut Zustand) -> Anker {
         let q = ((p.0 as f64 + dx / l * 2.0).round() as i32, (p.1 as f64 + dy / l * 2.0).round() as i32);
         if eignung(welt, z, q.0, q.1, l + 2.0) >= 45 { a.punkte[Bezirk::Energie as usize] = Some(q); }
     }
-    ANKER.with(|x| x.borrow_mut()[sp] = Some(a));
+    ANKER.with(|x| x.borrow_mut()[sp][basisNr(z)] = Some(a));
     raumhafenReservieren(welt, z, &a);
     a
 }
 
 /// Mittelpunkte der Bezirke (fuer das Gebiet der Basis; leer ohne bezirke)
 pub fn ankerPunkte(z: &Zustand) -> Vec<(i32, i32)> {
-    ANKER.with(|a| a.borrow()[(z.spieler & 7) as usize].map(|a| a.punkte.iter().flatten().copied().collect()).unwrap_or_default())
+    ANKER.with(|a| a.borrow()[(z.spieler & 7) as usize][basisNr(z)].map(|a| a.punkte.iter().flatten().copied().collect()).unwrap_or_default())
 }
 
 /// Bauplatz im Bezirk des Typs (Index in z.plaetze), None = wie bisher (Kern, kein Bezirk, nichts frei)
@@ -111,13 +112,13 @@ pub fn platz(welt: &mut dyn Welt, z: &mut Zustand, typ: i32) -> Option<i32> {
     if b == Bezirk::Kern { return None; }
     let mut a = anker(welt, z);
     if !a.gemeldet && welt.Tick() > 0 {
-        a.gemeldet = true; ANKER.with(|x| x.borrow_mut()[(z.spieler & 7) as usize] = Some(a));
+        a.gemeldet = true; ANKER.with(|x| x.borrow_mut()[(z.spieler & 7) as usize][basisNr(z)] = Some(a));
         let txt: Vec<String> = (1..5).map(|i| match a.punkte[i] { Some(p) => format!("{} {},{}", NAMEN[i], p.0, p.1), None => format!("{} am Kern", NAMEN[i]) }).collect();
         melde(welt, z, "plan", mapCommandCenter, z.bx, z.by, &format!("Bezirke der Basis: {}", txt.join(", ")));
     }
     let (ax, ay) = a.punkte[b as usize]?;
     // Roehren zuerst (Nutzer 2026-11-22): solange die Achse zum Bezirk nicht liegt, baut der Kern
-    if ACHSE.with(|x| x.borrow()[(z.spieler & 7) as usize][b as usize]) != 2 { return None; }
+    if ACHSE.with(|x| x.borrow()[(z.spieler & 7) as usize][basisNr(z)][b as usize]) != 2 { return None; }
     let g = grundflaeche(welt, typ);
     let mut hin = [Rechteck::default(); 160];
     let nh = hindernisse(welt, z, &mut hin, 160);
@@ -167,10 +168,10 @@ pub fn roehrenSchritt(welt: &mut dyn Welt, z: &mut Zustand) {
     let aelteste = (0..z.anzahlRoehren.max(0) as usize).filter(|&i| z.roehren[i].zustand == 1).map(|i| t - z.roehren[i].seit).max();
     if let Some(alt) = aelteste {
         let ew = welt.PlayerVehicleEnum(z.spieler).into_iter().filter(|&u| welt.GetType(u) == mapEarthworker && !super::zweitbasis::gehoertBasis(z, u) && !super::zweitbasis::reserviert(welt, z, u)).count();
-        if alt > 6000 && ew < 2 && t - EW_SEIT.with(|e| e.borrow()[sp]) > 10000 && welt.Ore(z.spieler) >= welt.GetOreCost(mapEarthworker, z.spieler) {
+        if alt > 6000 && ew < 2 && t - EW_SEIT.with(|e| e.borrow()[sp][basisNr(z)]) > 10000 && welt.Ore(z.spieler) >= welt.GetOreCost(mapEarthworker, z.spieler) {
             let vf = welt.PlayerBuildingEnum(z.spieler, mapVehicleFactory).into_iter().find(|&v| !super::zweitbasis::gehoertBasis(z, v) && !welt.IsBusy(v) && welt.HasPower(v) && welt.HasWorkers(v));
             if let Some(v) = vf {
-                welt.DoProduce(v, mapEarthworker, mapNone); EW_SEIT.with(|e| e.borrow_mut()[sp] = t);
+                welt.DoProduce(v, mapEarthworker, mapNone); EW_SEIT.with(|e| e.borrow_mut()[sp][basisNr(z)] = t);
                 melde(welt, z, "bau", mapEarthworker, z.bx, z.by, &format!("zweiter Earthworker in Auftrag: Roehren warten seit {} Ticks", alt));
             }
         }
@@ -181,11 +182,11 @@ pub fn roehrenSchritt(welt: &mut dyn Welt, z: &mut Zustand) {
     let imNetz = |x: i32, y: i32| x >= 0 && y >= 0 && x < bb && y < z.hoehe.min(256) && netz[(y * bb + x) as usize];
     for b in [Bezirk::Wohnen, Bezirk::Industrie, Bezirk::Energie, Bezirk::Forschung] {
         let Some((ax, ay)) = a.punkte[b as usize] else { continue; };
-        let st = ACHSE.with(|x| x.borrow()[sp][b as usize]);
+        let st = ACHSE.with(|x| x.borrow()[sp][basisNr(z)][b as usize]);
         if st == 2 { continue; }
         if imNetz(ax, ay) || (-1..=1).any(|dy| (-1..=1).any(|dx| { let c = zelle(welt, z, ax + dx, ay + dy); zelleRoehre(welt, c) && imNetz(ax + dx, ay + dy) })) {
-            ACHSE.with(|x| x.borrow_mut()[sp][b as usize] = 2);
-            melde(welt, z, "plan", mapTube, ax, ay, &format!("Bezirk {}: Roehrenachse liegt nach {} Ticks -- ab jetzt wird dort gebaut", NAMEN[b as usize], t - ACHSE_SEIT.with(|x| x.borrow()[sp])));
+            ACHSE.with(|x| x.borrow_mut()[sp][basisNr(z)][b as usize] = 2);
+            melde(welt, z, "plan", mapTube, ax, ay, &format!("Bezirk {}: Roehrenachse liegt nach {} Ticks -- ab jetzt wird dort gebaut", NAMEN[b as usize], t - ACHSE_SEIT.with(|x| x.borrow()[sp][basisNr(z)])));
             continue;
         }
         // Weg vom Netz zum Mittelpunkt (4er-Nachbarschaft wie die Roehren, ueber bebaubare Kacheln und vorhandene Roehren)
@@ -223,7 +224,7 @@ pub fn roehrenSchritt(welt: &mut dyn Welt, z: &mut Zustand) {
         }
         let Some((mut cx, mut cy)) = ziel else {
             if st == 0 { melde(welt, z, "fehler", mapTube, ax, ay, &format!("Bezirk {}: kein Weg fuer die Roehrenachse -- der Bezirk entfaellt", NAMEN[b as usize])); }
-            ACHSE.with(|x| x.borrow_mut()[sp][b as usize] = 2);   // nicht blockieren: dann eben ohne Achse
+            ACHSE.with(|x| x.borrow_mut()[sp][basisNr(z)][b as usize] = 2);   // nicht blockieren: dann eben ohne Achse
             continue;
         };
         let mut weg: Vec<(i32, i32)> = Vec::new();
@@ -241,8 +242,8 @@ pub fn roehrenSchritt(welt: &mut dyn Welt, z: &mut Zustand) {
             }
             neu += 1;
         }
-        ACHSE.with(|x| x.borrow_mut()[sp][b as usize] = 1);
-        ACHSE_SEIT.with(|x| x.borrow_mut()[sp] = t);
+        ACHSE.with(|x| x.borrow_mut()[sp][basisNr(z)][b as usize] = 1);
+        ACHSE_SEIT.with(|x| x.borrow_mut()[sp][basisNr(z)] = t);
         melde(welt, z, "plan", mapTube, ax, ay, &format!("Bezirk {}: Roehrenachse {} Kacheln ({} neu) vom Netz zum Mittelpunkt {},{} aufgezeichnet", NAMEN[b as usize], weg.len(), neu, ax, ay));
         return;
     }

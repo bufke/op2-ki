@@ -3,12 +3,13 @@
 use super::*;
 use super::super::*;
 
-thread_local! { static WEGE: std::cell::RefCell<[Option<(i32, i32, std::rc::Rc<Vec<i32>>)>; 8]> = std::cell::RefCell::new(Default::default()); }
+// Wegefeld je Spieler und Basis (Basis = z.aktiveBasis)
+thread_local! { static WEGE: std::cell::RefCell<[[Option<(i32, i32, std::rc::Rc<Vec<i32>>)>; MAX_BASEN]; 8]> = std::cell::RefCell::new(Default::default()); }
 
 /// Wegabstand (8 Nachbarn, Gelaende) von der eigenen Basismitte, je Spieler alle 2000 Ticks neu; -1 = nicht erreichbar
 fn wegFeld(welt: &mut dyn Welt, z: &Zustand) -> std::rc::Rc<Vec<i32>> {
-    let sp = (z.spieler & 7) as usize; let t = welt.Tick();
-    if let Some(f) = WEGE.with(|w| w.borrow()[sp].as_ref().filter(|e| t >= e.0 && t - e.0 < 2000 && e.1 == z.bx * 1024 + z.by).map(|e| e.2.clone())) { return f; }
+    let sp = (z.spieler & 7) as usize; let bn = basisNr(z); let t = welt.Tick();
+    if let Some(f) = WEGE.with(|w| w.borrow()[sp][bn].as_ref().filter(|e| t >= e.0 && t - e.0 < 2000 && e.1 == z.bx * 1024 + z.by).map(|e| e.2.clone())) { return f; }
     let r = super::super::routen::raster(welt, z);
     let (b, h) = (r.b, r.h);
     let mut d = vec![-1i32; (b * h) as usize];
@@ -30,7 +31,7 @@ fn wegFeld(welt: &mut dyn Welt, z: &Zustand) -> std::rc::Rc<Vec<i32>> {
         }
     }
     let f = std::rc::Rc::new(d);
-    WEGE.with(|w| w.borrow_mut()[sp] = Some((t, z.bx * 1024 + z.by, f.clone())));
+    WEGE.with(|w| w.borrow_mut()[sp][bn] = Some((t, z.bx * 1024 + z.by, f.clone())));
     f
 }
 
