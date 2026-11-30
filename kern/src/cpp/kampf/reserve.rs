@@ -12,7 +12,7 @@ pub fn empRaketeBauen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     // wurde gebaut, aber nicht gestartet"; sie kostete 3000 Erz und 1500 Seltenerz)
     let empBefehl = super::super::befehl::emp(z);
     if empBefehl == Some(false) { return; }
-    if super::super::modus::mission(z) && !super::super::modus::eigeneAngriffe(z, t) && super::super::modus::noetig(z) == 0 && empBefehl.is_none() { return; }
+    if super::super::modus::vh(z).befehlsKampf && !super::super::modus::eigeneAngriffe(z, t) && super::super::modus::noetig(z) == 0 && empBefehl.is_none() { return; }
     if super::super::befehl::drehbuch(z) && empBefehl.is_none() { return; }
     let mut sp: Id = 0;
     for u in welt.PlayerBuildingEnum(z.spieler, mapSpaceport) { if welt.IsLive(u) && welt.GetCurAction(u) != moObjWait { sp = u; break; } }

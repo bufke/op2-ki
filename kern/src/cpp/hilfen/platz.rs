@@ -1,4 +1,5 @@
-//! Plaetze pruefen und waehlen: Hindernisse, platzFrei, Explosionsabstand, platzWaehlen.
+//! Plaetze pruefen: Hindernisse (ohne Kolonie-Reservierungen), platzFrei, Explosionsabstand. Die Platzwahl liegt in
+//! planung/platzwahl.rs (Kolonie).
 use super::*;
 use super::super::*;
 
@@ -33,33 +34,12 @@ fn wegFeld(welt: &mut dyn Welt, z: &Zustand) -> std::rc::Rc<Vec<i32>> {
     f
 }
 
-/// PAR platzErreichbar (2026-11-21): erreicht ein ConVec den Platz von der Basis aus ohne grossen Umweg? Gemessen ml4_08
-/// Seed 3: Tokamak und Universitaet auf einem Plateau hinter einer Klippenkante, der ConVec wartete in einer Sackgasse,
-/// bis der Wachhund nach 8000 Ticks abbrach -- die Eroeffnung stand so lange. Eine Randkachel muss erreichbar sein, der
-/// Weg hoechstens 2,5 x Schachbrettabstand + 12.
 /// Wegabstand (Kacheln, 8 Nachbarn) von der Basismitte zur Kachel; -1 = nicht erreichbar
 pub fn wegAbstand(welt: &mut dyn Welt, z: &Zustand, x: i32, y: i32) -> i32 {
     let f = wegFeld(welt, z);
     let b = z.breite.clamp(1, 512);
     if x < 0 || y < 0 || x >= b || y >= z.hoehe { return -1; }
     f.get((y * b + x) as usize).copied().unwrap_or(-1)
-}
-
-pub fn erreichbar(welt: &mut dyn Welt, z: &Zustand, x0: i32, y0: i32, w: i32, h: i32) -> bool {
-    if PAR(z.spieler).platzErreichbar < 0.5 || z.breite <= 0 { return true; }
-    let f = wegFeld(welt, z);
-    let b = z.breite.clamp(1, 512);
-    let luft = (x0 + w / 2 - z.bx).abs().max((y0 + h / 2 - z.by).abs());
-    let grenze = (2.5 * luft as f64) as i32 + 12;
-    for y in (y0 - 1)..=(y0 + h) {
-        for x in (x0 - 1)..=(x0 + w) {
-            if x >= x0 && x < x0 + w && y >= y0 && y < y0 + h { continue; }
-            if x < 0 || y < 0 || x >= b || y >= z.hoehe { continue; }
-            let v = f[(y * b + x) as usize];
-            if v >= 0 && v <= grenze { return true; }
-        }
-    }
-    false
 }
 
 // Gebaeude eines Typs: fertig + geplant/im Bau
@@ -91,9 +71,9 @@ pub fn rechteckUm(welt: &mut dyn Welt, typ: i32, cx: i32, cy: i32) -> Rechteck {
     Rechteck { x0: cx - g.w / 2, y0: cy - g.h / 2, w: g.w, h: g.h, stutzen: hatStutzen(welt, typ) }
 }
 
-// Alle eigenen Gebaeude und geplanten Plaetze (gesperrte Plaetze als Hindernis ohne Stutzen).
-/// C++: int hindernisse(const Zustand& z, Rechteck* out, int max)  (op2_ki.hpp:764)
-pub fn hindernisse(welt: &mut dyn Welt, z: &Zustand, out: &mut [Rechteck], max: i32) -> i32 {
+/// Alle eigenen Gebaeude und geplanten Plaetze (gesperrte Plaetze als Hindernis ohne Stutzen). Was die Kolonie zusaetzlich
+/// freihaelt (Bebauungsplan, Raumhafen), ergaenzt planung::hindernisse.
+pub fn hindernisseBasis(welt: &mut dyn Welt, z: &Zustand, out: &mut [Rechteck], max: i32) -> i32 {
     let mut n: i32 = 0;
     for &t in GEBAEUDE.iter() {
         for u in welt.PlayerBuildingEnum(z.spieler, t) {
@@ -114,14 +94,6 @@ pub fn hindernisse(welt: &mut dyn Welt, z: &Zustand, out: &mut [Rechteck], max: 
         out[n as usize] = Rechteck { x0: q.x0 as i32, y0: q.y0 as i32, w: g.w, h: g.h, stutzen: st };
         n += 1;
     }
-    // Missionsmodus: reservierter Platz des Raumhafens samt Festungsrand
-    if n < max { if let Some(r) = super::super::bezirke::raumhafenReserve(welt, z) { out[n as usize] = r; n += 1; } }
-    // Bebauungsplan (Rust): reservierte Plaetze sind fuer andere Gebaeude belegt (ohne Stutzen -- dort steht noch nichts)
-    for q in super::vorplan::reserviert(z) {
-        if n >= max { break; }
-        out[n as usize] = Rechteck { x0: q.x0, y0: q.y0, w: q.w, h: q.h, stutzen: false };
-        n += 1;
-    }
     n
 }
 
@@ -134,7 +106,6 @@ pub fn ueberlappt(welt: &mut dyn Welt, ax: i32, ay: i32, aw: i32, ah: i32, bx: i
 // kein Roehrenstutzen unter der Grundflaeche.
 /// C++: bool platzFrei(const Zustand& z, int x0, int y0, int w, int h, const Rechteck* hin, int nh, const char** grund)  (op2_ki.hpp:789)
 pub fn platzFrei(welt: &mut dyn Welt, z: &Zustand, x0: i32, y0: i32, w: i32, h: i32, hin: &[Rechteck], nh: i32, grund: &mut &'static str) -> bool {
-    if !erreichbar(welt, z, x0, y0, w, h) { *grund = "unerreichbar"; return false; }
     // Rust: aufgezeichnete, noch nicht gebaute Mauern samt Rand und Tore freihalten (sonst raeumt der Bau die Mauer ab)
     if super::super::mauer::geplantIn(z, x0 - 1, y0 - 1, w + 2, h + 2) { *grund = "Mauer geplant"; return false; }
     if super::super::mauer::torIn(z, x0, y0, w, h) { *grund = "Tor"; return false; }
@@ -197,7 +168,7 @@ pub fn platzEintrag(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, x0: i32, y0:
     // hindernisse ueber das Spiel), sonst einen seit 30000 Ticks gesperrten Platz. Vorher blieben stehende und gesperrte Plaetze
     // fuer immer belegt: nach 48 Plaetzen baute die KI nichts mehr (cm03 ab Tick ~245 000, Hungersnot). Im Mehrspieler-Modus
     // (noch) nicht, damit er gleich bleibt.
-    if k < 0 && z.anzahlPlaetze >= MAX_PLAETZE as i32 && super::super::modus::mission(z) {
+    if k < 0 && z.anzahlPlaetze >= MAX_PLAETZE as i32 && super::super::modus::vh(z).plaetzeWiederverwenden {
         let t = welt.Tick();
         let n = z.anzahlPlaetze as usize;
         k = (0..n).filter(|&i| z.plaetze[i].zustand == P_STEHT).min_by_key(|&i| z.plaetze[i].seit).map(|i| i as i32)
@@ -250,186 +221,4 @@ pub fn explosionsStrafe(welt: &mut dyn Welt, z: &Zustand, typ: i32, x0: i32, y0:
         if lu < 3 { strafe += (3 - lu) * 300; }
     }
     strafe
-}
-
-// Platz fuer `typ` suchen. Liefert Index in z.plaetze oder -1.
-/// C++: int platzWaehlen(Zustand& z, int typ)  (op2_ki.hpp:882)
-/// Bauplatz fuer `typ` waehlen: Bebauungsplan (grosse Gebaeude), am Roehrenstutzen, fern (PAR platzFern), Plan als
-/// Rueckfall. Liefert den Platz-Eintrag oder -1. Rust 2026-11-18 aufgeteilt (Verhalten gleich).
-thread_local! { static OHNE_PLAN: std::cell::Cell<bool> = std::cell::Cell::new(false); }
-/// Aussenposten der Mission: Plaetze ohne den Bebauungsplan der Hauptbasis waehlen (sonst landet die Schmelze daheim)
-pub fn ohnePlan(an: bool) { OHNE_PLAN.with(|c| c.set(an)); }
-
-pub fn platzWaehlen(welt: &mut dyn Welt, z: &mut Zustand, typ: i32) -> i32 {
-    // Drehbuch der Mission: Gebaeude mit befohlenem Ort
-    if let Some(i) = super::super::befehl::platzWunsch(welt, z, typ) { return i; }
-    let planErlaubt = !OHNE_PLAN.with(|c| c.get());
-    // Missionsmodus (PAR bezirke): die Hauptbasis waechst in Bezirken (bezirke.rs); Kern, Tuerme und Minen wie bisher
-    if PAR(z.spieler).bezirke >= 0.5 && typ != mapGuardPost && typ != mapCommonOreMine && typ != mapRareOreMine {
-        if planErlaubt && typ == mapSpaceport { if let Some(i) = super::super::bezirke::raumhafenPlatz(welt, z, typ) { return i; } }
-        if planErlaubt { if let Some(i) = super::super::bezirke::platz(welt, z, typ) { return i; } }
-        // Kern (und die zweite Basis): luftig mit kurzen Roehren
-        if PAR(z.spieler).kernLuft > 0.0 { if let Some(i) = super::super::bezirke::kernPlatz(welt, z, typ) { return i; } }
-    }
-    // Bebauungsplan (Rust): grosse Gebaeude zuerst auf ihren reservierten Platz; kleine nehmen weiter den besten
-    // Stutzenplatz (kuerzeste Roehre, dicht an der Mitte) und weichen nur auf Planplaetze aus, wenn sonst nichts frei ist.
-    let gross = { let g = grundflaeche(welt, typ); g.w * g.h > 6 };
-    if planErlaubt && gross && typ != mapCommonOreMine && typ != mapRareOreMine && typ != mapGuardPost {
-        if let Some((x0, y0)) = super::vorplan::ausPlan(welt, z, typ) {
-            let i = platzEintrag(welt, z, typ, x0, y0);
-            if i >= 0 { melde(welt, z, "plan", typ, x0, y0, &format!("Platz aus dem Bebauungsplan ({},{})", x0, y0)); }
-            return i;
-        }
-    }
-    // static Rechteck hin[160] -> lokaler Puffer
-    let mut hin = [Rechteck::default(); 160];
-    let nh = hindernisse(welt, z, &mut hin, 160);
-    let (mut gefunden, mut bestX, mut bestY, verworfen, grund) = platzAmStutzen(welt, z, typ, &hin, nh);
-    // Erweiterung (Rust, PAR.platzFern): kein Platz am Stutzen -> naechster freier Platz im Umkreis; anschluss() legt die Roehre.
-    // Enge Basis (mp2_05: Ecke zwischen Klippen) bekam sonst nie Grosslabor und Fahrzeugfabrik.
-    if !gefunden && PAR(z.spieler).platzFern > 0.0 && hatStutzen(welt, typ) && typ != mapCommandCenter {
-        if let Some((x, y)) = platzFernSuchen(welt, z, typ, &hin, nh) { gefunden = true; bestX = x; bestY = y; }
-    }
-    if planErlaubt && !gefunden && !gross && super::vorplan::an(z) && !super::vorplan::ausgesetzt() && typ != mapGuardPost {
-        if let Some((x0, y0)) = super::vorplan::ausPlan(welt, z, typ) {
-            let i = platzEintrag(welt, z, typ, x0, y0);
-            if i >= 0 { melde(welt, z, "plan", typ, x0, y0, &format!("Platz aus dem Bebauungsplan ({},{}) -- sonst keiner frei", x0, y0)); }
-            return i;
-        }
-    }
-    if planErlaubt && !gefunden && super::vorplan::an(z) && !super::vorplan::ausgesetzt() {
-        // Bebauungsplan: die Reservierungen lenken nur um, sie sperren nie ganz -- ohne sie noch einmal suchen (der Plan
-        // stellt sich beim naechsten Durchlauf um das neue Gebaeude herum neu auf).
-        super::vorplan::aussetzen(true);
-        let i = platzWaehlen(welt, z, typ);
-        super::vorplan::aussetzen(false);
-        if i >= 0 { super::vorplan::neuPlanen(z); }
-        return i;
-    }
-    if !gefunden {
-        if selten(welt, z, 6, 1000) {
-            let (bx, by) = (z.bx, z.by);
-            melde(welt, z, "fehler", typ, bx, by, &format!("kein Bauplatz mit Anschluss ({} verworfen, zuletzt: {})", verworfen, grund));
-        }
-        return -1;
-    }
-    platzEintrag(welt, z, typ, bestX, bestY)
-}
-
-/// Am Stutzen eines vorhandenen/geplanten Gebaeudes (immer 1 Kachel Abstand); Kommandozentrale nah an der Mitte,
-/// Kraftwerke im Ring um die Mitte (Tokamak feindabgewandt). Liefert (gefunden, x, y, verworfen, letzter Grund).
-pub fn platzAmStutzen(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, hin: &[Rechteck; 160], nh: i32) -> (bool, i32, i32, i32, &'static str) {
-    let g = grundflaeche(welt, typ);
-    let mut grund: &'static str = "";
-    let mut verworfen = 0;
-    let mut bestX = 0; let mut bestY = 0;
-    let mut besteWertung: i32 = 1 << 30;
-    let mut gefunden = false;
-    {
-        let zr: &Zustand = &*z;
-        let mut pruefen = |welt: &mut dyn Welt, x0: i32, y0: i32, mut wertung: i32| {
-            if wertung >= besteWertung { return; }
-            if !platzFrei(welt, zr, x0, y0, g.w, g.h, hin, nh, &mut grund) { verworfen += 1; return; }
-            wertung += explosionsStrafe(welt, zr, typ, x0, y0, g.w, g.h);
-            if wertung >= besteWertung { return; }
-            besteWertung = wertung; bestX = x0; bestY = y0; gefunden = true;
-        };
-        let (mx, my) = (zr.bx, zr.by);
-        // Kraftwerke auf die feindabgewandte Seite
-        let (mut fux, mut fuy) = (0.0f64, 0.0f64);
-        let hinten = typ == mapTokamak && zr.feindGemeldet != 0;
-        if hinten { feindRichtung(welt, zr, mx, my, &mut fux, &mut fuy); }
-        if !hatStutzen(welt, typ) || typ == mapCommandCenter {
-            // Kommandozentrale: so nah wie moeglich an die Basismitte. Kraftwerke: Ring um die Mitte.
-            for dy in -12..=12 {
-                for dx in -12..=12 {
-                    let (x0, y0) = (mx + dx - g.w / 2, my + dy - g.h / 2);
-                    let d2 = dx * dx + dy * dy;
-                    let mut w: i32;
-                    if typ == mapCommandCenter { w = d2; }
-                    else { let d = if d2 > 0 { d2 } else { 0 }; w = (d - 49) * (d - 49) / 8 + d / 4; }  // Ring um ~7
-                    if hinten { w += (40.0 * (dx as f64 * fux + dy as f64 * fuy)) as i32; }             // zum Feind hin teurer
-                    pruefen(welt, x0, y0, w);
-                }
-            }
-        } else {
-            // Gebaeude mit Anschluss: an einen Stutzen eines vorhandenen/geplanten Gebaeudes, oder mit dem
-            // eigenen Stutzen an dessen Seite -- immer genau 1 Kachel Abstand.
-            let wert = |welt: &mut dyn Welt, x0: i32, y0: i32, ausrichtung: i32| -> i32 {
-                let (cx, cy) = (x0 + g.w / 2, y0 + g.h / 2);
-                abstand2(welt, cx, cy, mx, my) * 4 + ausrichtung
-            };
-            for i in 0..nh as usize {
-                let a = hin[i];
-                if !a.stutzen { continue; }
-                let (acx, acy) = (a.x0 + a.w / 2, a.y0 + a.h / 2);
-                // rechts von A (A's rechter Stutzen trifft unsere linke Seite)
-                for y0 in (acy - g.h + 1)..=acy {
-                    let v = wert(welt, a.x0 + a.w + 1, y0, (y0 - a.y0).abs());
-                    pruefen(welt, a.x0 + a.w + 1, y0, v);
-                }
-                // unter A (A's unterer Stutzen trifft unsere Oberseite)
-                for x0 in (acx - g.w + 1)..=acx {
-                    let v = wert(welt, x0, a.y0 + a.h + 1, (x0 - a.x0).abs());
-                    pruefen(welt, x0, a.y0 + a.h + 1, v);
-                }
-                // links von A (unser rechter Stutzen trifft A's linke Seite)
-                for y0 in (a.y0 - g.h / 2)..=(a.y0 + a.h - 1 - g.h / 2) {
-                    let v = wert(welt, a.x0 - 1 - g.w, y0, (y0 - a.y0).abs());
-                    pruefen(welt, a.x0 - 1 - g.w, y0, v);
-                }
-                // ueber A (unser unterer Stutzen trifft A's Oberseite)
-                for x0 in (a.x0 - g.w / 2)..=(a.x0 + a.w - 1 - g.w / 2) {
-                    let v = wert(welt, x0, a.y0 - 1 - g.h, (x0 - a.x0).abs());
-                    pruefen(welt, x0, a.y0 - 1 - g.h, v);
-                }
-            }
-        }
-    }
-    (gefunden, bestX, bestY, verworfen, grund)
-}
-
-/// Erweiterung (Rust, PAR platzFern): kein Platz am Stutzen -> naechster freier Platz im Umkreis; anschluss() legt die
-/// Roehre. Neues Modell: jeder Platz traegt die Laenge seines Anschlusses ans Netz.
-pub(super) fn platzFernSuchen(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, hin: &[Rechteck; 160], nh: i32) -> Option<(i32, i32)> {
-    let g = grundflaeche(welt, typ);
-    let r = PAR(z.spieler).platzFern as i32;
-    let (mx, my) = (z.bx, z.by);
-    let mut best = (1i32 << 30, 0, 0);
-    // Neues Modell: die Roehre kostet Zeit (der Earthworker legt sie Kachel fuer Kachel) -- jeder Platz traegt die
-    // Laenge seines Anschlusses ans Netz, nicht nur den Abstand zur Mitte.
-    let abst = if kampfModellNeu() { Some(super::bau::netzAbstand(welt, z, hin, nh)) } else { None };
-    let kachel = PAR(z.spieler).roehreKachel;
-    let bb = if z.breite < 256 { z.breite } else { 256 };
-    for dy in -r..=r { for dx in -r..=r {
-        let d2 = dx * dx + dy * dy;
-        if d2 > r * r || d2 >= best.0 { continue; }
-        let (x0, y0) = (mx + dx - g.w / 2, my + dy - g.h / 2);
-        let mut roehre = 0;
-        if let Some(a) = &abst {
-            // kuerzester Anschluss ueber eine Seitenkachel der Grundflaeche
-            let rr = Rechteck { x0, y0, w: g.w, h: g.h, stutzen: true };
-            let mut m = i32::MAX;
-            for y in (y0 - 1)..=(y0 + g.h) { for x in (x0 - 1)..=(x0 + g.w) {
-                if x < 0 || y < 0 || x >= bb || y * bb + x >= a.len() as i32 { continue; }
-                if !super::bau::anGrundflaeche(welt, &rr, x, y) { continue; }
-                let v = a[(y * bb + x) as usize];
-                if v >= 0 && v < m { m = v; }
-            } }
-            if m == i32::MAX { continue; } // vom Netz aus nicht zu erreichen
-            roehre = m;
-        }
-        let vorab = d2 + (roehre as f64 * kachel) as i32;
-        if vorab >= best.0 { continue; }
-        let mut gr: &'static str = "";
-        if !platzFrei(welt, z, x0, y0, g.w, g.h, hin, nh, &mut gr) { continue; }
-        let w = vorab + explosionsStrafe(welt, z, typ, x0, y0, g.w, g.h);
-        if w < best.0 { best = (w, x0, y0); }
-    } }
-    if best.0 < (1 << 30) {
-        let (bestX, bestY) = (best.1, best.2);
-            melde(welt, z, "bau", typ, bestX, bestY, &format!("kein Platz am Roehrenstutzen -- Platz {},{} ohne Anschluss, die Roehre folgt", bestX, bestY));
-        return Some((bestX, bestY));
-    }
-    None
 }

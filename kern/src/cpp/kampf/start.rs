@@ -62,7 +62,7 @@ pub(super) fn welleNachschub(welt: &mut dyn Welt, z: &mut Zustand, welle: i32) {
 /// Rust 2026-11-18 aufgeteilt (Verhalten gleich).
 pub(super) fn losschlagen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i32, fz: i32, ueber: i32, sw: &mut i32, ns: &mut i32, art: i32, wunsch: i32, text: &str) {
     if sicherAlle(welt, z, z.angriff, z.sammel) > 0 { sicherAlle(welt, z, z.angriff2, z.sammel); }
-    let welle = if kampfModellNeu() { PAR(z.spieler).welle as i32 } else { 0 };
+    let welle = PAR(z.spieler).welle as i32;
     if welle > 0 { welleKappen(welt, z, welle); }
     let (bewegt, nb) = wacheAbgeben(welt, z, fz, ueber, welle);
     *sw += bewegt; *ns += nb;
@@ -198,7 +198,7 @@ pub(super) fn aufmarschOhneEmp(welt: &mut dyn Welt, z: &mut Zustand, t: i32, fz:
     // Rust (PAR parallel): zweite Haelfte ueber einen getrennten Weg, eigener Aufmarschpunkt
     z.aufmarsch2X = 0; z.aufmarsch2Y = 0;
     let mut zweiter: Option<(i32, i32)> = None;
-    if kampfModellNeu() && (PAR(z.spieler).parallel >= 0.5 || super::super::befehl::parallel(z)) && z.angriff2An != 0 && ns >= 4 {
+    if super::super::befehl::parallel(z) && z.angriff2An != 0 && ns >= 4 {
         let mut breite = 0;
         zweiter = super::parallel::zweiterAufmarsch(welt, z, (zx, zy), (z.aufmarschX, z.aufmarschY), ns, &mut breite);
         if zweiter.is_none() {

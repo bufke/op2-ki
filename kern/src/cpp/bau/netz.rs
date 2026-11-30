@@ -242,7 +242,7 @@ pub fn anschluss(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     }
     let lo = loseErfassen(welt, z, l);
     // PAR bauReihe: nichts offen, nichts anzuschliessen -- Luft fuer die wartenden Mauern
-    if lo.nl == 0 && PAR(z.spieler).bauReihe >= 0.5 { super::super::mauer::freigeben(welt, z); }
+    if lo.nl == 0 { super::super::mauer::freigeben(welt, z); }
     if lo.nl == 0 || lo.nz == 0 { return; }
     let anNetz = PAR(z.spieler).roehreAnNetz > 0.0;
     if anNetz {
@@ -270,7 +270,7 @@ pub(super) fn roehrenPruefen(welt: &mut dyn Welt, z: &mut Zustand, t: i32) -> i3
     // Missionsmodus: im Original blieben ganze Gruppen aufgezeichneter Roehren ueber 100 000 Ticks liegen (die Earthworker standen
     // daneben); weil anschluss auf offene Roehren wartet, blieben dahinter alle neuen Gebaeude ohne Personal (cm03, Bau-Stillstand
     // ab ~200 000). Nach 12 000 Ticks freigeben: anschluss plant sie neu und zeichnet sie erneut auf.
-    if super::super::modus::mission(z) {
+    if super::super::modus::vh(z).roehrenPflege {
         let mut weg = 0;
         for i in 0..z.anzahlRoehren.max(0) as usize {
             if z.roehren[i].zustand == 1 && t - z.roehren[i].seit > 12000 {
@@ -308,8 +308,8 @@ pub(super) fn loseErfassen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) -> Lo
     let mut lose = [0 as Id; 8];
     let mut loseR = [Rechteck::default(); 8];
     let mut nl = 0usize;
-    // Neues Modell: Anschluss aus dem Roehrennetz statt aus HasPower (ein Gebaeude ohne Roehre hat trotzdem Strom).
-    let netz = if kampfModellNeu() { Some(netzKacheln(welt, z)) } else { None };
+    // Anschluss aus dem Roehrennetz statt aus HasPower (ein Gebaeude ohne Roehre hat trotzdem Strom).
+    let netz = Some(netzKacheln(welt, z));
     let mut tuerme: Vec<(Id, Rechteck)> = Vec::new();
     for &typ in GEBAEUDE.iter() {
         for u in welt.PlayerBuildingEnum(z.spieler, typ) {
@@ -318,23 +318,17 @@ pub(super) fn loseErfassen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) -> Lo
             let r = rechteckUm(welt, typ, ex, ey);
             // Rust (PAR turmRoehre): Wachtuerme haben keinen Stutzen, brauchen aber die Roehre zur Kommandozentrale (ohne sie
             // weniger Schaden, siehe turmNetz) -- jeder unverbundene fertige Turm wird wie ein loses Gebaeude angeschlossen.
-            if typ == mapGuardPost && PAR(z.spieler).turmRoehre >= 0.5 {
+            if typ == mapGuardPost {
                 if welt.GetCurAction(u) != moDone || welt.IsBusy(u) || turmAngeschlossen(welt, u) { continue; }
-                // PAR bauReihe: Tuerme erst, wenn kein Gebaeude mit Personal mehr auf seinen Anschluss wartet (unten)
-                if PAR(z.spieler).bauReihe >= 0.5 { if tuerme.len() < 8 { tuerme.push((u, r)); } continue; }
-                if nl >= 8 { continue; }
-                lose[nl] = u; loseR[nl] = r; nl += 1; continue;
+                // Bau-Reihenfolge: Tuerme erst, wenn kein Gebaeude mit Personal mehr auf seinen Anschluss wartet (unten)
+                if tuerme.len() < 8 { tuerme.push((u, r)); }
+                continue;
             }
             let verbunden = match &netz { Some(n) => imNetz(z, n, &r), None => angeschlossen(welt, u) };
             if typ == mapCommandCenter || (hatStutzen(welt, typ) && verbunden) { if nz < 64 { ziele[nz] = r; nz += 1; } continue; }
             if !hatStutzen(welt, typ) || nl >= 8 { continue; }
             // Nur fertige, ruhige Gebaeude: im Bau stehen sie auf Aktion 6, beschaeftigt und ohne Strom -- KEIN fehlender Anschluss.
             if welt.GetCurAction(u) != moDone || welt.IsBusy(u) { continue; }
-            if netz.is_none() {
-                let bedarfStrom = welt.GetPowerRequired(typ, z.spieler);
-                if bedarfStrom <= 0 { continue; } // Lager u.ae.: nie Strom, nicht erkennbar
-                if l.stromFrei < bedarfStrom { continue; } // fehlt wirklich Strom
-            }
             lose[nl] = u; loseR[nl] = r; nl += 1;
         }
     }

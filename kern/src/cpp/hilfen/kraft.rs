@@ -23,21 +23,9 @@ pub const ABFANG_R: i32 = 90;   // so weit fahren Lynx einer anrueckenden Welle 
 
 // Kampfmodell aus der Arena: Gegenwert g = Waffenfaktor x Fahrgestellfaktor x Wurzel(HP x Schaden je Tick).
 // static int g_kraftSpieler = 1 -> globale.rs
-/// Rust (PAR.kampfModell >= 0.5): das Arena-8-Modell der bewertenden KI (g_kraftSpieler) statt des alten.
-pub fn kampfModellNeu() -> bool { PAR(g_kraftSpieler.with(|c| c.get())).kampfModell >= 0.5 }
-
 /// Faktoren des Arena-8-Modells (auswertung/kampf_fit.py, 14076 Kaempfe Stufe 9/12, Test 74,5 % statt 66,2 %). Waffen ohne
 /// Messung (Railgun, Energiekanone): alter Faktor im Verhaeltnis Laser neu/alt.
 pub fn waffenFaktorNeu(w: i32) -> f64 {
-    // PAR faktorNeu der bewertenden KI (2026-11-20): neu gefittet auf der Kampf-Arena mit der Gefechtsfuehrung des Standards
-    // (op2ki-sim --kampf-arena, 7776 Kaempfe, 860 reine entschieden; Siegquote logistisch aus dem Staerkeverhaeltnis,
-    // 5-fach kreuzvalidiert 84 % statt 65 % richtig). Energiekanone und EMP ohne reine Messung wie bisher.
-    if PAR(g_kraftSpieler.with(|c| c.get())).faktorNeu >= 0.5 {
-        return match w {
-            mapAcidCloud => 5.62, mapESG => 3.17, mapLaser => 0.49, mapMicrowave => 0.55, mapRPG => 1.11, mapThorsHammer => 1.46,
-            mapRailGun => 1.05, mapEnergyCannon => 0.50, mapEMP => 1.20, _ => 0.49,
-        };
-    }
     match w {
         mapAcidCloud => 3.57, mapESG => 1.65, mapLaser => 0.49, mapMicrowave => 0.52, mapRPG => 0.66, mapThorsHammer => 0.85,
         mapRailGun => 0.62, mapEnergyCannon => 0.50, mapEMP => 1.20, _ => 0.49,
@@ -45,9 +33,6 @@ pub fn waffenFaktorNeu(w: i32) -> f64 {
 }
 /// Gestellfaktor des Arena-8-Modells (Skorpion und Wachturm ohne Messung: alter Faktor im Verhaeltnis Lynx neu/alt).
 pub fn gestellFaktorNeu(f: i32) -> f64 {
-    if PAR(g_kraftSpieler.with(|c| c.get())).faktorNeu >= 0.5 {
-        return if f == mapLynx { 0.96 } else if f == mapPanther { 0.88 } else if f == mapTiger { 1.40 } else if f == mapScorpion { 0.62 } else { 0.90 };
-    }
     if f == mapLynx { 0.96 } else if f == mapPanther { 0.85 } else if f == mapTiger { 1.23 } else if f == mapScorpion { 0.62 } else { 0.90 }
 }
 /// Verstaerkung der Hauptgruppe durch einen EMP-Anteil q: Staerke x (1 + a x q) (Arena 8; ungemessene Waffen: Mittel 0,15).
@@ -59,38 +44,26 @@ pub fn empVerstaerkung(w: i32) -> f64 {
 
 /// C++: double waffenFaktor(int w)  (op2_ki.hpp:999)
 pub fn waffenFaktor(welt: &mut dyn Welt, w: i32) -> f64 {
-    if kampfModellNeu() { return waffenFaktorNeu(w); }
-    match w {
-        mapAcidCloud => 3.59, mapESG => 2.38, mapRailGun => 0.85, mapThorsHammer => 0.83,
-        mapRPG => 0.80, mapLaser => 0.67, mapMicrowave => 0.61, mapEnergyCannon => 0.69,
-        _ => 0.67,
-    }
+    waffenFaktorNeu(w)
 }
 
 /// C++: double gestellFaktor(int f)  (op2_ki.hpp:1006)
 pub fn gestellFaktor(welt: &mut dyn Welt, f: i32) -> f64 {
-    if kampfModellNeu() { return gestellFaktorNeu(f); }
-    if f == mapLynx { 1.07 } else if f == mapPanther { 0.95 } else if f == mapScorpion { 0.69 } else { 1.0 }
+    gestellFaktorNeu(f)
 }
 
 /// C++: double gegenwert(int spieler, int traeger, int waffe, double hpAnteil = 1.0)  (op2_ki.hpp:1007)
 pub fn gegenwert(welt: &mut dyn Welt, spieler: i32, traeger: i32, waffe: i32, hpAnteil: f64) -> f64 {
     let mut waffe = waffe;
-    let mut zusatz = 1.0;
-    let neu = kampfModellNeu();
-    // Neues Modell: EMP mit seinen eigenen SDK-Werten (betaeubt ueber die Erschuetterung) und eigenem Faktor.
-    if waffe == mapEMP && !neu { waffe = mapLaser; zusatz = 1.4; }
-    else if waffe == mapStickyfoam { waffe = mapLaser; zusatz = 1.0; }
+    // EMP mit seinen eigenen SDK-Werten (betaeubt ueber die Erschuetterung) und eigenem Faktor.
+    if waffe == mapStickyfoam { waffe = mapLaser; }
     else if waffe == mapNone || waffe <= 0 || waffe >= 128 { waffe = if traeger == mapScorpion { mapEnergyCannon } else { mapLaser }; }
     let r = welt.GetReloadTime(waffe, spieler);
     let dps = (0.9 * welt.GetPenetrationDamage(waffe, spieler) as f64 + 0.33 * welt.GetConcussionDamage(waffe, spieler) as f64 * 1.1)
         / (if r > 0 { r } else { 1 }) as f64;
     let mut hp = welt.GetHitPoints(traeger, spieler) as f64 * (if hpAnteil > 0.05 { hpAnteil } else { 0.05 });
-    // PAR panzerModell der bewertenden KI: Panzer-Ausbauten (8306, 10303) verlaengern das Ueberleben gegen die Waffen der Feinde;
-    // die Grundpanzerung bleibt der Eichpunkt der gemessenen Gestellfaktoren.
-    if PAR(g_kraftSpieler.with(|c| c.get())).panzerModell >= 0.5 { hp *= panzerFaktor(welt, spieler, traeger); }
     // Massstab: neu so, dass ein Lynx mit Laser denselben Wert wie bisher hat (0,426 x 0,67 x 1,07 = 0,649 x 0,49 x 0,96).
-    (if neu { 0.649 } else { 0.426 }) * zusatz * waffenFaktor(welt, waffe) * gestellFaktor(welt, traeger) * (hp * dps).sqrt()
+    0.649 * waffenFaktor(welt, waffe) * gestellFaktor(welt, traeger) * (hp * dps).sqrt()
 }
 
 /// Panzerwert der Simulation je Panzerklasse 0..5 (op2-rs rules.rs: Anteil des Erschuetterungsschadens / 256)
@@ -156,7 +129,7 @@ pub fn kampfWert(welt: &mut dyn Welt, u: Id) -> i32 {
     // Rust (PAR turmNetz der bewertenden KI): ein Wachturm ohne Roehrenverbindung zur Kommandozentrale hat keinen Strom und
     // macht nur einen Teil des Schadens (im Original gemessen 2026-11-17: ~230 statt ~425 Schaden an Lynx, kein Abschuss) --
     // er zaehlt mit PAR turmOhneNetz (0,55).
-    let ohneNetz = if t == mapGuardPost && PAR(g_kraftSpieler.with(|c| c.get())).turmNetz >= 0.5 && !turmAngeschlossen(welt, u) {
+    let ohneNetz = if t == mapGuardPost && !turmAngeschlossen(welt, u) {
         PAR(g_kraftSpieler.with(|c| c.get())).turmOhneNetz } else { 1.0 };
     let hp = welt.GetHitPoints(t, welt.OwnerID(u));
     let anteil = if hp > 0 { 1.0 - welt.GetDamage(u) as f64 / hp as f64 } else { 1.0 };
@@ -289,7 +262,7 @@ pub fn waffeWahl(welt: &mut dyn Welt, z: &Zustand, traeger: i32, seltenDa: i32) 
     }
     // Missionsmodus (aufstieg, Nutzer 2026-11-22: "Tiger mit den richtigen Waffen aus den Arena-Tests"): die erforschte Waffe
     // mit der besten gemessenen Bilanz der Paarungs-Arena gegen die gesehene Feindmischung, Seltenerz muss reichen
-    if traeger != mapGuardPost && PAR(z.spieler).aufstieg >= 0.5 && super::super::modus::mission(z) {
+    if traeger != mapGuardPost && PAR(z.spieler).aufstieg >= 0.5 {
         let mut bw = super::paarung::paarWert(welt, z, traeger, beste);
         for &w in KANDIDATEN.iter() {
             if w == beste || !einheitErforscht(welt, z, w) || welt.GetRareOreCost(w, z.spieler) > seltenDa { continue; }
@@ -318,7 +291,7 @@ pub fn fahrgestellWahl(welt: &mut dyn Welt, z: &Zustand, seltenDa: i32) -> i32 {
     const REIHE: [i32; 3] = [mapTiger, mapPanther, mapLynx];
     // Missionsmodus (aufstieg, Nutzer 2026-11-22: "Fahrzeuge mit der Forschung besser werden"): das schwerste erforschte
     // Fahrgestell, fuer das das Seltenerz reicht -- nicht das mit der meisten Kraft je Erz (das war immer der Lynx)
-    if PAR(z.spieler).aufstieg >= 0.5 && super::super::modus::mission(z) {
+    if PAR(z.spieler).aufstieg >= 0.5 {
         for &f in REIHE.iter() {
             if einheitErforscht(welt, z, f) && welt.GetRareOreCost(f, z.spieler) <= seltenDa { return f; }
         }

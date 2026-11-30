@@ -375,7 +375,7 @@ pub fn raumhafenReserve(welt: &mut dyn Welt, z: &Zustand) -> Option<Rechteck> {
 /// Platz fuer Raumhafen und Festung frueh reservieren (beim Festlegen der Bezirke): naechste Flaeche an der Kommandozentrale
 /// (5..12 Kacheln), auf der Raumhafen und 3 Kacheln Rand bebaubar und frei sind -- spaeter war die Mitte zugebaut
 fn raumhafenReservieren(welt: &mut dyn Welt, z: &mut Zustand, a: &Anker) {
-    if PAR(z.spieler).raumhafen < 0.5 || !super::modus::mission(z) { return; }
+    if PAR(z.spieler).raumhafen < 0.5 { return; }
     let g = grundflaeche(welt, mapSpaceport);
     let mut hin = [Rechteck::default(); 160];
     let nh = hindernisse(welt, z, &mut hin, 160);

@@ -20,6 +20,7 @@ pub fn raumAuftrag(welt: &mut dyn Welt, z: &mut Zustand, sp: &mut Id, l: &Lage, 
         return;
     }
     welt.DoProduce(*sp, typ, mapNone);
+    daten::raum(welt, z, Some(l), typ, false);   // Datensammler, nur beobachten
     z.raumAuftrag = typ; z.raumSeit = welt.Tick(); z.raumSchritt = schritt;
     let x = edX(welt, z, sl);
     let y = edY(welt, z, sl);
@@ -44,7 +45,7 @@ pub fn raumfahrt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
 /// Missionsmodus (PAR solar, Nutzer 2026-11-22: "teste auch mal, ob ein Solarkraftwerk moeglich ist, dazu braucht es einen
 /// Satelliten"): einen Solarsatelliten auf einer SULV starten, wie den EDWARD; danach baut bauwahl das Solarkraftwerk.
 pub fn solarSatellit(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
-    if PAR(z.spieler).solar < 0.5 || !super::super::modus::mission(z) || PAR(z.spieler).raumhafen < 0.5 { return; }
+    if PAR(z.spieler).solar < 0.5 || PAR(z.spieler).raumhafen < 0.5 { return; }
     if z.ziel == 1 && z.zielErreicht == 0 { return; }   // der Spaceport gehoert dem EDWARD
     let p = z.spieler;
     if welt.GetSatelliteCount(p, mapSolarSatellite) > 0 {
@@ -135,6 +136,7 @@ fn raumStart(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, sat: i32, tech: i32
             let py = sl.y * 32 + 16;
             z.raumVersuche += 1;
             if z.raumVersuche % 2 != 0 { welt.DoLaunch(sp, px, py, true); } else { welt.DoLaunch(sp, 0, 0, false); }
+            daten::raum(welt, z, Some(l), sat, true);   // Datensammler, nur beobachten
             let rn = rampeName(welt);
             melde(welt, z, "raum", mapSULV, sx, sy, &format!("Start! DoLaunch (Versuch {}, {}), Rampe {}", z.raumVersuche,
                 if z.raumVersuche % 2 != 0 { "Ziel Spaceport, erzwungen" } else { "ohne Ziel" }, rn));

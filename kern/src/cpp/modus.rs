@@ -26,6 +26,38 @@ pub struct Posten { pub x: i32, pub y: i32, pub groesse: i32, pub baken: Vec<(i3
 #[derive(Clone, Copy, Default)]
 pub struct Befehle { pub mission: Option<bool>, pub stufe: Option<i32>, pub rolle: Option<i32>, pub angriffe: Option<bool> }
 
+/// Verhaltensmerkmale (Rollen-Umbau Schritt 1, DOKU/bereiche.md): was Missionsmodus und Rolle im Fachcode anders machen,
+/// an EINER Stelle gesetzt (`anwenden`). Der Fachcode fragt nur `vh(z).merkmal`, nie `mission(z)` oder `rolle(z)`.
+/// Spaeter setzt sie die Rolle (Trait), eine Rollen-Datei kann sie einzeln schalten.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Verhalten {
+    /// jede Basis verwaltet Wache, Fabrik, ConVecs, Lastwagen, Seltenerz-Mine und Reparatur selbst (Missionsmodus)
+    pub basenGetrennt: bool,
+    /// Zweitbasen nur auf Befehl der Mission (Aussenposten-Auftrag), nie von selbst (Missionsmodus)
+    pub postenNurAufBefehl: bool,
+    /// Mauern an den Zugaengen statt Mauerstuecken an jedem Turm, eine Kachel Abstand Mauer-Turm (Missionsmodus)
+    pub mauernAnZugaengen: bool,
+    /// offene Roehren nach Wartezeit freigeben und neu planen (Missionsmodus)
+    pub roehrenPflege: bool,
+    /// volle Platzliste: alte Plaetze wiederverwenden (Missionsmodus)
+    pub plaetzeWiederverwenden: bool,
+    /// ferne Bauplaetze bekommen ihre Fahrzeit als Geduld dazu (Missionsmodus)
+    pub ferneBauGeduld: bool,
+    /// Fahrzeugfabrik geht vor, wenn die Armee unter einem Viertel des Solls liegt (Missionsmodus)
+    pub armeeNotRang: bool,
+    /// Kolonie-Ausbau: Freizeit-Forschung erlaubt, Freizeit/Forum/Wohnmodule vorn in der Kolonie-Forschung (Missionsmodus)
+    pub kolonieAusbau: bool,
+    /// Kampf nach Befehlen: ohne erlaubte eigene Angriffe haelt die Truppe, EMP-Rakete nur mit Auftrag (Missionsmodus)
+    pub befehlsKampf: bool,
+    /// ein zweiter Vermesser erkundet die Baken der Umgebung (Rolle Kolonie)
+    pub erkunder: bool,
+}
+
+thread_local! { static VERHALTEN: RefCell<[Verhalten; 8]> = RefCell::new(Default::default()); }
+
+/// Wirksame Verhaltensmerkmale des Spielers (gesetzt von `anwenden`)
+pub fn vh(z: &Zustand) -> Verhalten { VERHALTEN.with(|v| v.borrow()[(z.spieler & 7) as usize]) }
+
 thread_local! {
     static BEFEHL: RefCell<[Befehle; 8]> = RefCell::new(Default::default());
     static AUFTRAG: RefCell<[Option<Auftrag>; 8]> = RefCell::new(Default::default());
@@ -48,6 +80,7 @@ fn sp(z: &Zustand) -> usize { (z.spieler & 7) as usize }
 /// Neues Spiel: Befehle vergessen
 pub fn zuruecksetzen(z: &Zustand) {
     KIGA.with(|k| k.borrow_mut()[sp(z)] = None);
+    VERHALTEN.with(|v| v.borrow_mut()[sp(z)] = Verhalten::default());
     BEFEHL.with(|b| b.borrow_mut()[sp(z)] = Befehle::default()); BASIS.with(|b| b.borrow_mut()[sp(z)] = None);
     AUFTRAG.with(|a| a.borrow_mut()[sp(z)] = None); TEST_GESETZT.with(|g| g.borrow_mut()[sp(z)] = false);
     POSTEN.with(|p| p.borrow_mut()[sp(z)].clear()); TEST_POSTEN.with(|g| g.borrow_mut()[sp(z)] = false);
@@ -133,7 +166,7 @@ pub fn gegenstoss(z: &Zustand, t: i32) -> bool {
 
 /// Rolle defensiv: Gegenstoss faellig (abgewehrte Welle, fuer die noch keiner lief)?
 pub fn gegenstossFaellig(z: &Zustand, t: i32) -> bool {
-    rolle(z) == ROLLE_DEFENSIV && gegenstoss(z, t) && GENUTZT.with(|g| g.borrow()[sp(z)]) != DROHUNG.with(|d| d.borrow()[sp(z)].0)
+    crate::cpp::rollen::aktiv(z).gegenstoss() && gegenstoss(z, t) && GENUTZT.with(|g| g.borrow()[sp(z)]) != DROHUNG.with(|d| d.borrow()[sp(z)].0)
 }
 pub fn gegenstossGenutzt(z: &Zustand) { let w = DROHUNG.with(|d| d.borrow()[sp(z)].0); GENUTZT.with(|g| g.borrow_mut()[sp(z)] = w); }
 
@@ -146,7 +179,7 @@ pub fn kampfTakt(welt: &mut dyn Welt, z: &Zustand, t: i32, scan: i32) -> bool {
 pub fn eigeneAngriffe(z: &Zustand, t: i32) -> bool {
     let an = BEFEHL.with(|b| b.borrow()[sp(z)].angriffe).unwrap_or_else(|| {
         let r = rolle(z);
-        basis(z).eigeneAngriffe >= 0.5 && r != ROLLE_KOLONIE && (r != ROLLE_DEFENSIV || gegenstoss(z, t))
+        basis(z).eigeneAngriffe >= 0.5 && crate::cpp::rollen::nach(r).eigeneAngriffe(z, t)
     });
     an && (t as f64) >= PAR(z.spieler).schonfrist
 }
@@ -206,22 +239,9 @@ pub fn anwenden(welt: &mut dyn Welt, z: &mut Zustand) {
         }
         _ => {}
     }
-    // Rollen (ausserhalb des Kampfes)
-    match r {
-        ROLLE_AGGRESSIV => {
-            q.ueberlegenheit *= 0.85; q.ueberlegMin = q.ueberlegMin.min(0.85); q.zermuerbAbstand *= 0.5; q.turmAnteil *= 0.6;
-            q.angriffMarge = q.angriffMarge.min(-0.05);   // Zermuerben auch bei leicht negativer Bilanz
-        }
-        // defensiv: Tuerme an den Paessen und Wache am Pass; der Turmanteil bleibt, damit fuer den Gegenstoss Fahrzeuge da sind
-        ROLLE_DEFENSIV => { if q.gelaende <= 0.0 { q.gelaende = 1.0; } q.engTuerme = q.engTuerme.max(4.0); }
-        ROLLE_KOLONIE => {
-            // Ausbau: Zweitbasen frueher und bis zu zwei (halbe Armee genuegt, kein Erzueberschuss noetig, daheim duerfen noch
-            // zwei Plaetze offen sein); ein zweiter Vermesser fuer die Baken (erz/fahrzeuge.rs)
-            q.zweitbasis = q.zweitbasis.max(1.0); q.zbArmee = q.zbArmee.min(0.5); q.zbAnzahl = q.zbAnzahl.max(2.0);
-            q.zbUeberschuss = 0.0; q.zbOffen = q.zbOffen.max(2.0); q.zbErz *= 0.5;
-        }
-        _ => {}
-    }
+    // Rolle (rollen.rs): ihre Werte auf den Satz
+    let rolle = crate::cpp::rollen::nach(r);
+    rolle.werte(&mut q);
     // Missionsmodus (Nutzer 2026-11-22): Minen nur nahe einer Basis (35 Kacheln), eine je Sorte; Mauern an den Zugaengen
     // aus dem Gelaende (Fels zu Fels, mit Tor) statt Stuecken an jedem Turm
     if mission(z) {
@@ -245,11 +265,17 @@ pub fn anwenden(welt: &mut dyn Welt, z: &mut Zustand) {
         if q.mhd == 0.0 { q.mhd = 1.0; }
         if q.solar == 0.0 { q.solar = 1.0; }
     }
+    // Verhaltensmerkmale: hier und nur hier aus Modus und Rolle
+    let m = mission(z);
+    let v = Verhalten { basenGetrennt: m, postenNurAufBefehl: m, mauernAnZugaengen: m, roehrenPflege: m, plaetzeWiederverwenden: m,
+                        ferneBauGeduld: m, armeeNotRang: m, kolonieAusbau: m, befehlsKampf: m, erkunder: false };
+    let mut v = v; rolle.verhalten(&mut v);
+    VERHALTEN.with(|x| x.borrow_mut()[i] = v);
     crate::cpp::globale::par.with(|p| p.borrow_mut()[i] = q);
     // Mehrspieler ohne Vorgaben: keine Meldung (die Spur bleibt gleich wie vor dem Missionsmodus)
     if !mission(z) && s == SCHWER && r == ROLLE_KEINE && BEFEHL.with(|b| b.borrow()[i].angriffe).is_none() && q.eigeneAngriffe >= 0.5 && q.schonfrist <= 0.0 { return; }
     let sn = ["leicht", "mittel", "schwer"][s as usize];
-    let rn = ["keine", "aggressiv", "defensiv", "Kolonie"][r.clamp(0, 3) as usize];
+    let rn = rolle.name();
     melde(welt, z, "modus", mapNone, z.bx, z.by, &format!("{}: Stufe {}, Rolle {}, eigene Angriffe {}",
           if mission(z) { "Missionsmodus" } else { "Mehrspieler" }, sn, rn, if eigeneAngriffe(z, i32::MAX) { "an" } else { "aus" }));
 }

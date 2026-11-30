@@ -8,12 +8,14 @@ mod aussen;
 mod rang;
 mod bauwahl;
 mod dringlich;
+mod platzwahl;
 pub use scan::*;
 pub use lage::*;
 pub use aussen::*;
 pub use rang::*;
 pub use bauwahl::*;
 pub use dringlich::*;
+pub use platzwahl::*;
 
 // ---------------------------------------------------------------- fremde Konstanten (nur fuer die Einzelpruefung)
 const SCAN_TAKT: i32 = 200; // FREMD aus Zeile 979

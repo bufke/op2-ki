@@ -240,7 +240,7 @@ pub fn erhebe(welt: &mut dyn Welt, z: &Zustand, l: &mut Lage) {
             // Missionsmodus: die Fahrzeugfabrik einer unabhaengigen zweiten Basis baut nur fuer sie
             // (auch bevor die Basis sie als ihre eintraegt: im Umkreis der Basis -- sonst rutschte sie kurz in die Liste der
             // Hauptbasis, in deren Fabrikgruppe, und die Hauptfabrik wurde als "weitere" stillgelegt)
-            let fremd = t == mapVehicleFactory && (super::zweitbasis::gehoertBasis(z, u) || (super::modus::mission(z) && super::zweitbasis::amPosten(welt, z, u)));
+            let fremd = t == mapVehicleFactory && (super::zweitbasis::gehoertBasis(z, u) || (super::modus::vh(z).basenGetrennt && super::zweitbasis::amPosten(welt, z, u)));
             if t == mapVehicleFactory && l.vf == 0 && !fremd { l.vf = u; }
             if t == mapVehicleFactory && l.vfAnzahl < MAX_VF as i32 && !fremd { l.vfs[l.vfAnzahl as usize] = u; l.vfAnzahl += 1; }
             if t == mapVehicleFactory && welt.HasPower(u) && welt.HasWorkers(u) { l.vfLaeuft += 1; }

@@ -128,9 +128,9 @@ fn aufzeichnenBei(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, sx: i32, sy: i
 /// Aussenposten der Mission: wie aufzeichnenBei, aber ohne den Bebauungsplan der Hauptbasis -- grosse Gebaeude (Schmelze,
 /// Fahrzeugfabrik) nahm platzWaehlen sonst aus dem Plan daheim (ml4_05: Schmelze des Postens bei 34,120 statt am Posten)
 fn postenBei(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, sx: i32, sy: i32, warum: &str) -> bool {
-    super::hilfen::ohnePlan(true);
+    super::planung::ohnePlan(true);
     let ok = aufzeichnenBei(welt, z, typ, sx, sy, warum);
-    super::hilfen::ohnePlan(false);
+    super::planung::ohnePlan(false);
     ok
 }
 
@@ -153,7 +153,7 @@ fn turmBei(welt: &mut dyn Welt, z: &mut Zustand, sx: i32, sy: i32) -> bool {
             let waffe = eigeneWaffe(welt, z);
             welt.RecordBuilding(gruppeAm(z, x, y), ort, mapGuardPost, waffe);
             // Missionsmodus: keine Mauerstuecke an jedem Turm -- die Mauern kommen an die Zugaenge (mauer.rs)
-            if !super::modus::mission(z) { mauerNeben(welt, z, x, y); }
+            if !super::modus::vh(z).mauernAnZugaengen { mauerNeben(welt, z, x, y); }
             let t = welt.Tick();
             { let p = &mut z.plaetze[i as usize]; p.zustand = P_FAHRT; p.seit = t; p.convec = 0; }
             melde(welt, z, "bau", mapGuardPost, x, y, "Zweitbasis: Wachturm zum Feind hin");
@@ -231,7 +231,7 @@ pub fn schritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     // Missionsmodus (Nutzer 2026-11-22): die zweite Basis kommt per Trigger an einen vorgegebenen Ort; die automatische
     // Zweitbasis ist dort aus
     if let Some(po) = super::modus::postenNehmen(welt, z) { postenBeginnen(welt, z, &po); }
-    let auto = p.zweitbasis > 0.0 && !super::modus::mission(z);
+    let auto = p.zweitbasis > 0.0 && !super::modus::vh(z).postenNurAufBefehl;
     let anzahl = (p.zbAnzahl.max(0.0) as usize).min(MAX_ZB);
     let aktiv = (0..MAX_ZB).filter(|&k| zb(z.spieler, k).phase > 0 || zb(z.spieler, k).groesse > 0).count();
     for k in 0..MAX_ZB {
@@ -602,11 +602,11 @@ fn basisSchritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, mut s: Zb) -> Zb
                     if let Some(q) = (0..z.anzahlPlaetze.max(0) as usize).find(|&i| z.plaetze[i].x0 as i32 == s.px && z.plaetze[i].y0 as i32 == s.py && z.plaetze[i].typ as i32 == typ) { z.plaetze[q].zustand = P_GESPERRT; }
                 }
                 let (bx, by) = (z.bx, z.by);
-                super::hilfen::ohnePlan(true);
+                super::planung::ohnePlan(true);
                 z.bx = s.x; z.by = s.y;
                 let i = platzWaehlen(welt, z, typ);
                 z.bx = bx; z.by = by;
-                super::hilfen::ohnePlan(false);
+                super::planung::ohnePlan(false);
                 if i < 0 { warte(welt, z, &mut s, format!("Zweite Basis: kein Platz fuer {}", bauName(typ))); return s; }
                 let iu = i as usize;
                 z.plaetze[iu].zustand = P_FAHRT; z.plaetze[iu].seit = t;
@@ -903,7 +903,7 @@ pub fn wartetAufFahrzeug(z: &Zustand) -> bool {
 }
 
 pub fn spinnenSchritt(welt: &mut dyn Welt, z: &mut Zustand) {
-    if PAR(z.spieler).spinnen < 0.5 || !super::modus::mission(z) || welt.IsEden(z.spieler) { return; }
+    if PAR(z.spieler).spinnen < 0.5 || welt.IsEden(z.spieler) { return; }
     let t = welt.Tick();
     if t % 400 >= TAKT { return; }
     let p = z.spieler;

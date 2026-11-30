@@ -90,7 +90,6 @@ pub(super) fn mineFertigMelden(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
 /// Kacheln. ml2_10 Bake 75,102: Randkachel 73,101 ist Fels, "can't build here", Platz 1 bekam seine nahe Mine nie.
 pub fn minenEcke(welt: &mut dyn Welt, z: &Zustand, bl: Loc) -> Loc {
     let rechts = Loc::new(bl.x + 1, bl.y + 1);
-    if PAR(z.spieler).mineSeite < 0.5 { return rechts; }
     let (ex, ey) = (edX(welt, z, bl), edY(welt, z, bl));
     let frei = |welt: &mut dyn Welt, x0: i32| -> bool {
         for y in (ey - 1)..=(ey + 1) { for x in x0..=(x0 + 3) {
@@ -188,7 +187,7 @@ pub(super) fn mineAnlegen(welt: &mut dyn Welt, z: &mut Zustand, p: i32, t: i32) 
 /// Missionsmodus, Rolle Kolonie: weitere untaetige Vermesser erkunden die Umgebung -- je zur naechsten unvermessenen Bake,
 /// die nicht das Ziel des ersten Vermessers ist und nicht naeher am Feind liegt als an der eigenen Basis
 fn erkunden(welt: &mut dyn Welt, z: &mut Zustand, p: i32, erster: Id, schonZiel: Id) {
-    if super::super::modus::rolle(z) != super::super::modus::ROLLE_KOLONIE || !selten(welt, z, 12, 600) { return; }
+    if !super::super::modus::vh(z).erkunder || !selten(welt, z, 12, 600) { return; }
     let andere: Vec<Id> = welt.PlayerVehicleEnum(p).into_iter()
         .filter(|&u| u != erster && welt.GetType(u) == mapRoboSurveyor && welt.IsLive(u) && !welt.IsBusy(u) && welt.GetCurAction(u) == moDone).collect();
     if andere.is_empty() { return; }
@@ -398,7 +397,7 @@ pub(super) fn schmelzeRoute(welt: &mut dyn Welt, z: &mut Zustand, p: i32, schmel
             let d = abstand2(welt, ml.x, ml.y, sl.x, sl.y);
             // Erweiterung Zweitbasis (Rust): die naechste Mine, nicht die mit den wenigsten Routen (sonst faehrt die
             // Schmelze der Zweitbasis zur Mine der Hauptbasis)
-            let zb = PAR(z.spieler).zweitbasis > 0.0 || super::super::modus::mission(z);
+            let zb = PAR(z.spieler).zweitbasis > 0.0 || super::super::modus::vh(z).basenGetrennt;
             if n < 2 && (if zb { d < besteD } else { n < besteN || (n == besteN && d < besteD) }) { beste = m as i32; besteN = n; besteD = d; }
         }
         if beste < 0 { return Route::Uebersprungen; }                                     // jede Mine hat schon zwei Schmelzen
@@ -446,7 +445,7 @@ pub(super) fn lastwagenZuteilen(welt: &mut dyn Welt, z: &mut Zustand, p: i32, gu
         // sie an der Mine haengen, waeren sie sonst fuer immer "beschaeftigt" (mp2_05: Route ohne Lastwagen, kein Erz)
         let mut lkw = welt.PlayerVehicleEnum(p);
         // Missionsmodus: der naechste Lastwagen zuerst (die zweite Basis baut ihre eigenen)
-        if super::super::modus::mission(z) { let sl = welt.Location(z.schmelzeId[gu]); lkw.sort_by_key(|&u| { let ul = welt.Location(u); abstand2(welt, ul.x, ul.y, sl.x, sl.y) }); }
+        if super::super::modus::vh(z).basenGetrennt { let sl = welt.Location(z.schmelzeId[gu]); lkw.sort_by_key(|&u| { let ul = welt.Location(u); abstand2(welt, ul.x, ul.y, sl.x, sl.y) }); }
         for &v in z.lkwVor.iter().rev() { if let Some(i) = lkw.iter().position(|&u| u == v && v != 0) { let x = lkw.remove(i); lkw.insert(0, x); } }
         for u in lkw {
             let vor = u != 0 && z.lkwVor.contains(&u);

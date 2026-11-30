@@ -40,10 +40,9 @@ pub fn rueckzugPruefen(welt: &mut dyn Welt, z: &mut Zustand, wache: Gruppe) {
         if !welt.IsLive(v) || !welt.IsVehicle(v) || !kaempfer(welt, v) { continue; }
         let mut schon = false; for i in 0..n { if raus[i] == v { schon = true; } }
         if schon { continue; }
-        let hp = welt.GetHitPoints(welt.GetType(v), z.spieler);
-        // Neues Modell: alle fahren heim -- wer zurueckbleibt, stirbt gegen die Ueberzahl ohne Gegenwert; daheim
-        // repariert die Garage ueber die Wache. Altes Modell: nur ab 50 % HP.
-        if kampfModellNeu() || (hp > 0 && welt.GetDamage(v) * 2 <= hp) { raus[n] = v; n += 1; }
+        // alle fahren heim -- wer zurueckbleibt, stirbt gegen die Ueberzahl ohne Gegenwert; daheim repariert die Garage
+        // ueber die Wache
+        raus[n] = v; n += 1;
     }
     let heim = engine(welt, z, z.bx, z.by + 4);
     for i in 0..n {

@@ -42,7 +42,7 @@ pub fn basisAufbauen(welt: &mut dyn Welt, z: &mut Zustand) {
     const GEB: [i32; 8] = [mapCommandCenter, mapStructureFactory, mapTokamak, mapCommonOreSmelter, mapAgridome,
                            mapResidence, mapStandardLab, mapAgridome];
     for typ in GEB {
-        let i = if typ == mapCommonOreSmelter && PAR(z.spieler).startSchmelze > 0.0 { startSchmelzPlatz(welt, z) } else { platzWaehlen(welt, z, typ) };
+        let i = platzWaehlen(welt, z, typ);
         if i < 0 {
             let nm = name(welt, typ);
             melde(welt, z, "fehler", typ, z.bx, z.by, &format!("Basis steht: kein Platz fuer {}", nm));
@@ -57,63 +57,6 @@ pub fn basisAufbauen(welt: &mut dyn Welt, z: &mut Zustand) {
         let (px, py) = (z.plaetze[iu].x0 as i32, z.plaetze[iu].y0 as i32);
         melde(welt, z, "info", typ, px, py, &format!("Basis steht: {} gesetzt (Platz {}x{})", nm, g.w, g.h));
     }
-}
-
-/// PAR startSchmelze (Nutzer 2026-11-21): die Schmelze der Startbasis so setzen, dass ihr Fahrweg zur ersten Bake moeglichst
-/// genau startSchmelze Kacheln lang ist -- auf beiden Seiten gleich. Gemessen ml2_10: Platz 1 hatte die naehere Bake (25 statt
-/// 36 Kacheln), aber 47 statt 32 Kacheln Erzweg und verlor 8 von 8. Fahrweg = Breitensuche ueber das Gelaende ab der Bake bis
-/// zum Rand des Schmelzplatzes; nur freie, fuer ConVecs erreichbare Plaetze; bei gleichem Abstand der naehere zur Zentrale.
-fn startSchmelzPlatz(welt: &mut dyn Welt, z: &mut Zustand) -> i32 {
-    let f = bakeSuchen(welt, z, 0);
-    if f.beste == 0 { return platzWaehlen(welt, z, mapCommonOreSmelter); }
-    let bl = welt.Location(f.beste);
-    let (bx, by) = (edX(welt, z, bl), edY(welt, z, bl));
-    let r = super::super::routen::raster(welt, z);
-    let (b, h) = (r.b, r.h);
-    let mut d = vec![-1i32; (b * h) as usize];
-    let mut q = std::collections::VecDeque::new();
-    for dy in -1..=1 { for dx in -2..=1 {
-        let (x, y) = (bx + dx, by + dy);
-        if x < 0 || y < 0 || x >= b || y >= h { continue; }
-        let i = (y * b + x) as usize; if d[i] < 0 { d[i] = 0; q.push_back((x, y)); }
-    } }
-    while let Some((x, y)) = q.pop_front() {
-        let dv = d[(y * b + x) as usize];
-        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
-            let (nx, ny) = (x + dx, y + dy);
-            if nx < 0 || ny < 0 || nx >= b || ny >= h { continue; }
-            let j = (ny * b + nx) as usize;
-            if d[j] >= 0 || !r.frei[j] { continue; }
-            if dx != 0 && dy != 0 && !r.frei[(y * b + nx) as usize] && !r.frei[(ny * b + x) as usize] { continue; }
-            d[j] = dv + 1; q.push_back((nx, ny));
-        }
-    }
-    let g = grundflaeche(welt, mapCommonOreSmelter);
-    let mut hin = [Rechteck::default(); 160];
-    let nh = hindernisse(welt, z, &mut hin, 160);
-    let ziel = PAR(z.spieler).startSchmelze as i32;
-    let mut best: Option<(i32, i32, i32, i32)> = None;   // (Wertung, x0, y0, Weg)
-    for y0 in (by - ziel - 6)..=(by + ziel + 6) {
-        for x0 in (bx - ziel - 6)..=(bx + ziel + 6) {
-            let mut grund: &'static str = "";
-            if !platzFrei(welt, z, x0, y0, g.w, g.h, &hin, nh, &mut grund) { continue; }
-            if !super::super::hilfen::erreichbar(welt, z, x0, y0, g.w, g.h) { continue; }
-            let mut weg = i32::MAX;
-            for y in (y0 - 1)..=(y0 + g.h) { for x in (x0 - 1)..=(x0 + g.w) {
-                if x >= x0 && x < x0 + g.w && y >= y0 && y < y0 + g.h { continue; }
-                if x < 0 || y < 0 || x >= b || y >= h { continue; }
-                let v = d[(y * b + x) as usize]; if v >= 0 && v < weg { weg = v; }
-            } }
-            if weg == i32::MAX { continue; }
-            let zentrale = (x0 + g.w / 2 - z.bx).abs().max((y0 + g.h / 2 - z.by).abs());
-            let wertung = (weg - ziel).abs() * 100 + zentrale;
-            if best.map_or(true, |bb| wertung < bb.0) { best = Some((wertung, x0, y0, weg)); }
-        }
-    }
-    let Some((_, x0, y0, weg)) = best else { return platzWaehlen(welt, z, mapCommonOreSmelter); };
-    let i = platzEintrag(welt, z, mapCommonOreSmelter, x0, y0);
-    if i >= 0 { melde(welt, z, "info", mapCommonOreSmelter, x0, y0, &format!("Startschmelze: Weg {} Kacheln zur Bake {},{} (Ziel {})", weg, bx, by, ziel)); }
-    i
 }
 
 /// C++: void bakenSichern(Zustand& z)  (op2_ki.hpp:6728)

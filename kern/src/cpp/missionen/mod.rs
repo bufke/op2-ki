@@ -26,7 +26,7 @@ pub fn artName(a: i32) -> &'static str {
               ENTSCHEIDUNG => "Entscheidungsschlag", ABWEHR => "Abwehr", _ => "?" }
 }
 
-pub fn an(z: &Zustand) -> bool { kampfModellNeu() && PAR(z.spieler).missionen >= 0.5 }
+pub fn an(z: &Zustand) -> bool { PAR(z.spieler).missionen >= 0.5 }
 
 /// Kampfwert und Erzwert der lebenden Kaempfer einer Gruppe, dazu ihr Schwerpunkt (Kacheln) und die Anzahl
 pub fn gruppenLage(welt: &mut dyn Welt, z: &Zustand, g: Gruppe) -> (i32, i32, (i32, i32), i32) {
@@ -72,6 +72,10 @@ pub fn fuehren(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i32) {
     if t >= z.missNaechste {
         z.missNaechste = t + WAHL_TAKT;
         let ks = kandidaten(welt, z, l, t);
+        if daten::an() {   // Datensammler, nur beobachten
+            let kt: Vec<(i32, i32, i32, f64, f64, f64, i32)> = ks.iter().map(|k| (k.art, k.x, k.y, k.wert, k.verlust, k.netto, k.soll)).collect();
+            daten::kandidaten(welt, z, l, &kt);
+        }
         zuteilen(welt, z, t, &ks);
     }
     restAnDieFront(welt, z, t);
@@ -141,6 +145,7 @@ fn starten(welt: &mut dyn Welt, z: &mut Zustand, i: usize, t: i32, k: &Kandidat)
     z.missStart[i] = erz.max(1); z.missSoll[i] = k.soll; z.missDd[i] = k.dd; z.missKwStart[i] = kw; z.missWert[i] = (k.netto * 1000.0 / k.soll.max(5) as f64) as i32; z.missBefehl[i] = 0;
     melde(welt, z, "kampf", mapLynx, k.x, k.y, &format!("Mission {}: {} bei {},{} -- {} (Wert {:.0}, erwarteter Verlust {:.0} Erz, verlangt Kampfkraft {}, mit {} Fahrzeugen / Kampfkraft {})",
           i, artName(k.art), k.x, k.y, k.warum, k.wert, k.verlust, k.soll, n, kw));
+    daten::mission(welt, z, k.art, k.x, k.y, k.soll, n, kw);   // Datensammler, nur beobachten
 }
 
 /// Mission beenden: Kaempfer zurueck in den Pool; erfolglos -> Ort fuer 6000 Ticks sperren

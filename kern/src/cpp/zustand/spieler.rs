@@ -389,6 +389,11 @@ pub struct Zustand {
     pub vorratCv: i32,
     pub vorratPlatz: i32,
     pub vorratSeit: i32,
+    /// Basen (Schritt 6.1, zustand/basis.rs): Basis 0 = die Startbasis, steht in den Feldern oben; weitere in basen[1..].
+    /// anzahlBasen 0 = nur die Startbasis. aktiveBasis = die Basis, deren Felder gerade oben stehen.
+    pub basen: [super::basis::Basis; super::basis::MAX_BASEN],
+    pub anzahlBasen: i32,
+    pub aktiveBasis: i32,
 }
 impl Zustand {
     /// Alles 0 (wie die statische Speicherung in der Mission).

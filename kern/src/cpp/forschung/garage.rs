@@ -143,7 +143,7 @@ pub fn reparatur(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     if nf == 0 && !convecAushelfen(welt, z, l, &mut beste, &mut nb, &mut frei, &mut nf) { return; }
     // Missionsmodus: je Ziel das naechste freie Reparaturgeraet (Spinne/Reparaturfahrzeug) derselben Basis; fehlt dort eines,
     // hilft ein ConVec derselben Basis (convecAushelfen)
-    if super::super::modus::mission(z) && nf > 0 {
+    if super::super::modus::vh(z).basenGetrennt && nf > 0 {
         let mut benutzt = [false; 6];
         for j in 0..nb {
             let ziel = beste[j].u;
@@ -194,7 +194,7 @@ pub(super) fn gebaeudeSchaeden(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, b
             // Im Bau zaehlt die fehlende Bauleistung als Schaden -- das ist keine Reparatur.
             let akt = welt.GetCurAction(b);
             if akt == moObjWait || akt == moDevelop || akt == moOperationalWait { continue; }
-            if kampfModellNeu() && imAufbau(welt, z, b, ty) { continue; }
+            if imAufbau(welt, z, b, ty) { continue; }
             let dmg = welt.GetDamage(b);
             if dmg <= 0 { continue; }
             let hp = welt.GetHitPoints(ty, z.spieler);
@@ -258,7 +258,7 @@ pub(super) fn convecAushelfen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, be
     let mut kandidat: Id = 0;
     // Missionsmodus (Nutzer 2026-11-22: "es sieht so aus, als wuerde die 2. Basis von der ersten aus gebaut"): nur ein ConVec
     // derselben Basis repariert, der naechste -- sonst fuhren ConVecs ~150 Kacheln zwischen den Basen hin und her
-    let mission = super::super::modus::mission(z);
+    let mission = super::super::modus::vh(z).basenGetrennt;
     let ziel = beste[0].u;
     let zielPosten = mission && super::super::zweitbasis::amPosten(welt, z, ziel);
     let zl = welt.Location(ziel);

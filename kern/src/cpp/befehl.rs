@@ -364,6 +364,7 @@ pub fn schritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
             let vf = l.vfs.iter().copied().take(l.vfAnzahl.max(0) as usize).find(|&v| v != 0 && !welt.IsBusy(v) && welt.HasPower(v) && welt.HasWorkers(v) && welt.GetCurAction(v) == moDone);
             let Some(vf) = vf else { break };
             welt.DoProduce(vf, e.typ, e.waffe);
+            super::daten::fahrzeug(welt, z, l, e.typ, e.waffe, "befehl");   // Datensammler, nur beobachten
             mit(z, |s| s.fzSeit = t);
             let nm = name(welt, e.typ);
             melde(welt, z, "befehl", e.typ, z.bx, z.by, &format!("Drehbuch Phase {}: {} in Auftrag", ph.id, nm));

@@ -148,8 +148,7 @@ thread_local! {
 /// Mauer vormerken (bauReihe) oder gleich aufzeichnen.
 pub fn vormerken(welt: &mut dyn Welt, z: &mut Zustand, x: i32, y: i32) {
     // Missionsmodus (Nutzer 2026-11-22): zwischen Mauer und Turm immer eine Kachel Abstand
-    if super::modus::mission(z) && turmNeben(welt, z, x, y) { return; }
-    if PAR(z.spieler).bauReihe < 0.5 { aufzeichnen(welt, z, x, y); return; }
+    if super::modus::vh(z).mauernAnZugaengen && turmNeben(welt, z, x, y) { return; }
     if geplantIn(z, x, y, 1, 1) { return; }
     let t = welt.Tick();
     GEPLANT.with(|g| g.borrow_mut()[sp(z)].push((x, y, t)));

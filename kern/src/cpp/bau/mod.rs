@@ -6,8 +6,6 @@ mod arbeit;
 mod plaetze;
 mod gruppe;
 mod netz;
-mod stau;
-pub use stau::*;
 pub use arbeit::*;
 pub use plaetze::*;
 pub use gruppe::*;

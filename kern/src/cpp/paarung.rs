@@ -76,7 +76,7 @@ pub fn paarWert(welt: &mut dyn Welt, z: &Zustand, traeger: i32, waffe: i32) -> f
 
 /// Gewicht 1 + PAR paarung x Paarungswert (mindestens 0,1); 1 ohne Schalter oder ohne neues Kampfmodell.
 pub fn paarFaktor(welt: &mut dyn Welt, z: &Zustand, traeger: i32, waffe: i32) -> f64 {
-    let k = PAR(z.spieler).paarung;
-    if k <= 0.0 || !kampfModellNeu() || traeger == mapGuardPost { return 1.0; }
+    let k = 1.0;   // paarung fest (frueher PAR, Spielstand 1)
+    if traeger == mapGuardPost { return 1.0; }
     (1.0 + k * paarWert(welt, z, traeger, waffe)).max(0.1)
 }

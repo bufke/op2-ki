@@ -3,7 +3,6 @@ use super::*;
 use super::super::*;
 use super::{TECH_SELTENERZ, WERT_LYNX, GEBAEUDE, ix, exy};
 
-thread_local! { static LKW_LETZT: std::cell::RefCell<[i32; 8]> = const { std::cell::RefCell::new([-100000; 8]) }; }
 
 pub(super) struct K { typ: i32, wert: i32, warum: &'static str }
 
@@ -36,22 +35,7 @@ pub fn fahrzeugWahl(welt: &mut dyn Welt, z: &Zustand, l: &Lage, warum: &mut &'st
         // Soll je angelegter Erzroute nach Entfernung, sonst zwei
         let mut soll = 0;
         let mut angelegt = 0;
-        if PAR(z.spieler).lkwJeMine >= 0.5 {
-            // je Mine: laengste Route voll, jede weitere Route derselben Mine einen Wagen mehr
-            let mut minen: Vec<(Id, i32, i32)> = Vec::new();   // (Mine, groesstes Soll, Routen)
-            for i in 0..MAX_MINEN {
-                if z.minenId[i] == 0 { continue; }
-                angelegt += 1;
-                let s = lastwagenSoll(welt, z, i as i32);
-                match minen.iter_mut().find(|m| m.0 == z.minenId[i]) {
-                    Some(m) => { m.1 = m.1.max(s); m.2 += 1; }
-                    None => minen.push((z.minenId[i], s, 1)),
-                }
-            }
-            for m in &minen { soll += m.1 + (m.2 - 1); }
-        } else {
-            for i in 0..MAX_MINEN { if z.minenId[i] != 0 { soll += lastwagenSoll(welt, z, i as i32); angelegt += 1; } }
-        }
+        for i in 0..MAX_MINEN { if z.minenId[i] != 0 { soll += lastwagenSoll(welt, z, i as i32); angelegt += 1; } }
         soll += 2 * (if routen > angelegt { routen - angelegt } else { 0 });
         let fehlen = soll - l.fz[ix(mapCargoTruck)];
         if fehlen > 0 {
@@ -67,21 +51,21 @@ pub fn fahrzeugWahl(welt: &mut dyn Welt, z: &Zustand, l: &Lage, warum: &mut &'st
         if l.fz[ix(mapRoboMiner)] == 0 && gm < MAX_MINEN as i32 && (gs as f64) >= PAR(z.spieler).schmelzenJeMine * gm as f64
             && bl.engpassErz > 0 && bl.bedarfErz > 0 {
             let q = bl.engpassErz * 100 / bl.bedarfErz;
-            // Mehrspieler-Start (Startbausaetze): zweite Mine vor weiteren Lastwagen; sonst nur mit PAR minerVorrang.
-            let mv = if PAR(z.spieler).minerVorrang > 0.0 { PAR(z.spieler).minerVorrang } else if z.vorratStart == 1 { 40.0 } else { 0.0 };
+            // Mehrspieler-Start (Startbausaetze): zweite Mine vor weiteren Lastwagen.
+            let mv = if z.vorratStart == 1 { 40.0 } else { 0.0 };
             let vorrang = if l.fz[ix(mapCargoTruck)] >= 2 * gm.max(1) { mv as i32 } else { 0 };
             fzPruefe(welt, z, l, &mut beste, mapRoboMiner, 30 + (if q > 100 { 100 } else { q }) / 2 + vorrang,
                      "neue Mine -- Bilanz: Erz fehlt, Minen ausgelastet");
         }
         // Seltenerz-Mine, sobald die Seltenerz-Schmelze steht
         if l.geb[ix(mapRareOreSmelter)] > 0 && l.geb[ix(mapRareOreMine)] == 0 && l.fz[ix(mapRoboMiner)] == 0 {
-            let w = if PAR(z.spieler).seltenNutzen >= 0.5 { 50 + ((seltenVorteil(welt, z) * 50.0) as i32).clamp(0, 45) } else { 50 };
+            let w = 50 + ((seltenVorteil(welt, z) * 50.0) as i32).clamp(0, 45);
             fzPruefe(welt, z, l, &mut beste, mapRoboMiner, w, "Seltenerz-Mine fuer die Seltenerz-Schmelze");
         }
     }
     if l.fz[ix(mapRoboSurveyor)] == 0 && l.geb[ix(mapCommonOreMine)] < MAX_MINEN as i32 { fzPruefe(welt, z, l, &mut beste, mapRoboSurveyor, 15, "Baken vermessen"); }
     // Missionsmodus, Rolle Kolonie: ein zweiter Vermesser erkundet die Baken der Umgebung
-    else if l.fz[ix(mapRoboSurveyor)] < 2 && super::super::modus::rolle(z) == super::super::modus::ROLLE_KOLONIE { fzPruefe(welt, z, l, &mut beste, mapRoboSurveyor, 30, "Kolonie: zweiter Vermesser erkundet die Baken"); }
+    else if l.fz[ix(mapRoboSurveyor)] < 2 && super::super::modus::vh(z).erkunder { fzPruefe(welt, z, l, &mut beste, mapRoboSurveyor, 30, "Kolonie: zweiter Vermesser erkundet die Baken"); }
     // Kampffahrzeuge: so dringend wie die Verteidigung (oder die Aussenposten/Angriffstruppe)
     {
         let fz = fahrgestellWahl(welt, z, l.selten);
@@ -125,21 +109,15 @@ pub fn fahrzeugWahl(welt: &mut dyn Welt, z: &Zustand, l: &Lage, warum: &mut &'st
             }
         }
         let rep = l.fz[ix(mapRepairVehicle)] + l.fz[ix(mapSpider)];
-        // Neues Modell: diese Wahl gilt der Fahrzeugfabrik -- Spinnen baut nur die Arachnid-Fabrik (Spielregel; die Engine
-        // prueft es nicht und baut sie sonst in der Fahrzeugfabrik). Plymouth repariert dann ueber ConVec und Garage.
-        let spinneHier = !kampfModellNeu();
-        let rtOk = reparaturTyp(welt, z) != mapSpider || spinneHier;
+        // Diese Wahl gilt der Fahrzeugfabrik -- Spinnen baut nur die Arachnid-Fabrik (Spielregel; die Engine prueft es nicht
+        // und baut sie sonst in der Fahrzeugfabrik). Plymouth repariert dann ueber ConVec und Garage.
+        let rtOk = reparaturTyp(welt, z) != mapSpider;
         if rtOk && rep == 0 && (schaden > 0 || z.feindGemeldet != 0 || z.bedrohung > 0) {
             let rt = reparaturTyp(welt, z);
             fzPruefe(welt, z, l, &mut beste, rt, 50, "Reparaturfahrzeug: Feind bekannt oder etwas beschaedigt");
         } else if rtOk && rep > 0 && rep < 1 + kampfFz / 15 {
             let rt = reparaturTyp(welt, z);
             fzPruefe(welt, z, l, &mut beste, rt, 30, "weiteres Reparaturfahrzeug: je 15 Kampffahrzeuge eins");
-        }
-        // Spinnen fuer die Uebernahme: nur Plymouth, nur wenn EMP im Einsatz ist (Truppe oder Rakete)
-        if spinneHier && !welt.IsEden(z.spieler) && (z.zielEmp > 0 || z.empRakete != 0)
-            && l.fz[ix(mapSpider)] < 1 + (if z.zielEmp > 0 { z.zielEmp } else { 2 }) / 2 + 1 {
-            fzPruefe(welt, z, l, &mut beste, mapSpider, 35, "Spinnen: uebernehmen betaeubte Feindfahrzeuge");
         }
     }
     *warum = beste.warum;
@@ -165,7 +143,7 @@ pub fn weitereFabriken(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
         if !welt.IsLive(v) || welt.GetCurAction(v) != moDone { continue; }
         let mut still: i32 = -1;
         for i in 0..MAX_VF { if z.fabrikStillW[i] == v { still = i as i32; } }
-        if still < 0 && z.gruppenBedarf == 0 && !standardVolk(welt, l) && !welt.IsBusy(v) && welt.HasWorkers(v) {
+        if still < 0 && !super::super::anmeldung::kampfBedarf(z) && !standardVolk(welt, l) && !welt.IsBusy(v) && welt.HasWorkers(v) {
             for i in 0..MAX_VF {
                 let alt: Id = z.fabrikStillW[i];
                 if z.fabrikStillW[i] != 0 && welt.IsLive(alt) && welt.GetType(alt) == mapVehicleFactory { continue; }
@@ -176,7 +154,7 @@ pub fn weitereFabriken(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
                 melde(welt, z, "arbeit", mapVehicleFactory, vx, vy, "weitere Fahrzeugfabrik stillgelegt -- Kampfgruppen voll");
                 break;
             }
-        } else if still >= 0 && z.gruppenBedarf != 0 {
+        } else if still >= 0 && super::super::anmeldung::kampfBedarf(z) {
             if !welt.IsBusy(v) { z.fabrikStillW[still as usize] = 0; continue; }   // laeuft schon wieder
             if l.arbFrei < welt.GetWorkersRequired(mapVehicleFactory, z.spieler) { continue; }   // Arbeiter fehlen
             welt.DoUnIdle(v);
@@ -203,7 +181,7 @@ pub fn fahrzeuge(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
         }
     }
     weitereFabriken(welt, z, l);
-    let vf: Id = if PAR(z.spieler).fabrikLaeuft >= 0.5 { fabrikWahl(welt, z, l) } else { l.vf };
+    let vf: Id = fabrikWahl(welt, z, l);
     let t = welt.Tick();
     let vl = welt.Location(vf);
     let (vx, vy) = exy(welt, z, vl);
@@ -226,23 +204,21 @@ pub fn fahrzeuge(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     // Kampffahrzeuge baut die Fabrikgruppe fuer Wache und Sammelgruppe -- hier nur die Wirtschaftsfahrzeuge.
     if istKampfFz(welt, typ) { typ = mapNone; }
     // Missionsmodus: die zweite Basis wartet auf ConVecs (zweitbasis::kitLaden bestellt sie selbst) -- Fabrik nicht stilllegen
-    let zbWartet = super::super::modus::mission(z) && super::super::zweitbasis::wartetAufFahrzeug(z);
     // Drehbuch: die Phase verlangt noch Fahrzeuge (befehl::schritt gibt sie in Auftrag) -- Fabrik wach halten
-    let befohlen = super::super::befehl::fahrzeugeOffen(welt, z);
+    let fw = super::super::anmeldung::fabrikWuensche(welt, z);
+    let (zbWartet, befohlen) = (fw.zweitbasis, fw.befehl);
     // Keine neuen Fahrzeuge noetig: Fabrik stilllegen (gibt 3 Arbeiter frei), bei Bedarf wieder einschalten.
     if z.fabrikStill == vf {
-        if typ == mapNone && z.gruppenBedarf == 0 && !zbWartet && !befohlen { return; }
+        if typ == mapNone && !super::super::anmeldung::kampfBedarf(z) && !zbWartet && !befohlen { return; }
         if typ == mapNone && zbWartet { typ = mapConVec; warum = "ConVecs fuer die zweite Basis"; }   // nur zum Wecken
-        if typ == mapNone && befohlen && z.gruppenBedarf == 0 { typ = mapLynx; warum = "Drehbuch: befohlene Fahrzeuge"; }   // nur zum Wecken
+        if typ == mapNone && befohlen && !super::super::anmeldung::kampfBedarf(z) { typ = mapLynx; warum = "Drehbuch: befohlene Fahrzeuge"; }   // nur zum Wecken
         if typ == mapNone { typ = mapLynx; warum = "Kampfgruppen brauchen Fahrzeuge (Fabrikgruppe)"; }   // nur zum Wecken
         if !welt.IsBusy(vf) { z.fabrikStill = 0; return; }           // laeuft wieder -- naechster Schritt produziert
         let braucht = welt.GetWorkersRequired(mapVehicleFactory, z.spieler);
         if l.arbFrei < braucht {
             // DoUnIdle wirkt nur mit genug freien Arbeitern -> Wunsch an die Rangliste
-            z.wunschArbeiter = braucht;
             let r = rang(welt, z, l, mapVehicleFactory) + (if seltenAktiv(welt, z) { 10 } else { 0 });
-            z.wunschRang = r;
-            z.wunschSeit = welt.Tick();
+            super::super::anmeldung::arbeiterWuenschen(welt, z, braucht, r);
             if selten(welt, z, 25, 2000) {
                 let txt = format!("Fahrzeugfabrik gebraucht ({}), aber nur {} von {} Arbeitern frei", warum, l.arbFrei, braucht);
                 melde(welt, z, "warte", mapVehicleFactory, vx, vy, &txt);
@@ -250,34 +226,19 @@ pub fn fahrzeuge(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
             return;
         }
         welt.DoUnIdle(vf);
-        z.wunschArbeiter = 0;
+        super::super::anmeldung::arbeiterWunschErledigt(z);
         let txt = format!("Fahrzeugfabrik wird eingeschaltet: {}", warum);
         melde(welt, z, "arbeit", mapVehicleFactory, vx, vy, &txt);
         return;
     }
-    // PAR lkwWechsel (2026-11-21): unter dem Armee-Soll hoechstens alle lkwWechsel Ticks ein weiterer Lastwagen, sobald jede
-    // Route einen hat -- dazwischen baut die Fabrikgruppe Kampffahrzeuge. Gemessen ml2_11: Eden baute nach der zweiten Schmelze
-    // 6 Lastwagen am Stueck, die Kampf-Sollzahlen ruhten, beim ersten Plymouth-Angriff hatte Eden 0 Lynx.
-    if typ == mapCargoTruck && PAR(z.spieler).lkwWechsel > 0.0 && z.eigeneArmee + z.eigeneWTWert < z.sollArmee
-        && l.fz[ix(mapCargoTruck)] >= l.geb[ix(mapCommonOreSmelter)].max(1) {
-        let sp = (z.spieler & 7) as usize;
-        let letzt = LKW_LETZT.with(|v| v.borrow()[sp]);
-        if t - letzt < PAR(z.spieler).lkwWechsel as i32 && t >= letzt {
-            typ = mapNone;
-            if selten(welt, z, 31, 2000) {
-                melde(welt, z, "fahrzeug", mapCargoTruck, vx, vy, &format!("Lastwagen wartet: Armee {} unter Soll {} -- erst Kampffahrzeuge (letzter Lastwagen vor {} Ticks)",
-                      z.eigeneArmee + z.eigeneWTWert, z.sollArmee, t - letzt));
-            }
-        }
-    }
-    if PAR(z.spieler).fabrikWirtschaft >= 0.5 { wirtschaftVorrang(welt, z, vf, typ, warum, t); }
+    wirtschaftVorrang(welt, z, vf, typ, warum, t);
     if welt.IsBusy(vf) || t < z.fzPauseBis { return; }
     if typ == mapNone {
-        if z.gruppenBedarf != 0 || zbWartet || befohlen { return; }              // Fabrikgruppe soll Kampffahrzeuge bauen / zweite Basis
+        if super::super::anmeldung::kampfBedarf(z) || zbWartet || befohlen { return; }              // Fabrikgruppe soll Kampffahrzeuge bauen / zweite Basis
         // Nutzer 2026-11-20: nicht stilllegen, solange die mobile Armee unter ihrem Soll liegt -- auch bevor ein
         // Kampffahrzeug erforscht ist: stillgelegt gab sie ihre Arbeiter ab und bekam sie lange nicht zurueck
         if !standardVolk(welt, l) && welt.GetCurAction(vf) == moDone && welt.HasWorkers(vf) && z.eigeneMobil >= mobilSoll(welt, z, true)
-            && !super::super::zweitbasis::gehoertBasis(z, vf) && !(super::super::modus::mission(z) && super::super::zweitbasis::amPosten(welt, z, vf)) {
+            && !super::super::zweitbasis::gehoertBasis(z, vf) && !(super::super::modus::vh(z).basenGetrennt && super::super::zweitbasis::amPosten(welt, z, vf)) {
             welt.DoIdle(vf);
             z.fabrikStill = vf;
             melde(welt, z, "arbeit", mapVehicleFactory, vx, vy, "Fahrzeugfabrik stillgelegt -- keine neuen Fahrzeuge noetig");
@@ -301,11 +262,11 @@ pub fn fahrzeuge(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
         return;
     }
     welt.DoProduce(vf, typ, waffe);
-    if typ == mapCargoTruck { let sp = (z.spieler & 7) as usize; LKW_LETZT.with(|v| v.borrow_mut()[sp] = t); }
+    daten::fahrzeug(welt, z, l, typ, waffe, "ki");   // Datensammler, nur beobachten
     z.fzVf = vf;
     if !istKampfFz(welt, typ) { z.wirtVorrang = 0; }
     z.fzTyp = typ; z.fzSeit = t;
-    if istKampfFz(welt, typ) { z.letztesKampfFz = t; }
+    if istKampfFz(welt, typ) { super::super::anmeldung::kampfFzGesehen(z, t); }
     if waffe != mapNone {
         let nt = name(welt, typ);
         let nw = name(welt, waffe);

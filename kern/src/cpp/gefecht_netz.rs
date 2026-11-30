@@ -119,6 +119,7 @@ pub fn fuehren(welt: &mut dyn Welt, z: &Zustand, n: &Netz, radius: i32, sperre: 
     let sp = z.spieler;
     let si = (sp & 7) as usize;
     let t = welt.Tick();
+    daten::absichtSetzen(z);   // Datensammler, nur beobachten
     let feinde = feindeErfassen(welt, sp);
     if feinde.is_empty() { return; }
     let eigene = eigeneErfassen(welt, sp, &feinde, radius);
@@ -207,6 +208,10 @@ fn einheitEntscheiden(welt: &mut dyn Welt, n: &Netz, sp: i32, t: i32, sperre: i3
     basis[0] = 1.0; basis[1] = istE as i32 as f32; basis[2] = istS as i32 as f32; basis[3] = istD as i32 as f32;
     basis[4] = hpA; basis[5] = bJetzt;
     let mut best: (f32, i32, Id, i32, i32) = (f32::MIN, 0, 0, x, y);   // Wertung, Art (1 Angriff, 2 Zug), Ziel, Feld
+    // Datensammler (nur beobachten): alle Moeglichkeiten mit Merkmalen und die gewaehlte
+    let sammeln = daten::gefechtAn(t);
+    let mut opt: Vec<(i32, [f32; M])> = Vec::new();
+    let mut wahl = usize::MAX;
     // Angriffe
     let reich = rw + 2;
     let mut bestesZiel: Option<(i32, i32)> = None;
@@ -228,7 +233,8 @@ fn einheitEntscheiden(welt: &mut dyn Welt, n: &Netz, sp: i32, t: i32, sperre: i3
         m[16] = (d <= (f.rw + 1) * (f.rw + 1)) as i32 as f32;
         m[21] = m[1] * m[13]; m[22] = m[2] * m[12]; m[23] = m[3] * (m[9].max(m[10]));
         let v = n.bewerte(&m);
-        if v > best.0 { best = (v, 1, f.u, x, y); bestesZiel = Some((f.x, f.y)); }
+        if sammeln { opt.push((1, m)); }
+        if v > best.0 { best = (v, 1, f.u, x, y); bestesZiel = Some((f.x, f.y)); if sammeln { wahl = opt.len() - 1; } }
     }
     // Felder (eigenes = halten); bei Sperre nur halten
     let darf = gesperrt.get(&u).map_or(true, |&tz| t - tz >= sperre);
@@ -246,8 +252,10 @@ fn einheitEntscheiden(welt: &mut dyn Welt, n: &Netz, sp: i32, t: i32, sperre: i3
         let nf = feinde.iter().map(|f| d2(nx, ny, f.x, f.y)).min().unwrap_or(10000);
         m[20] = ((nf as f32).sqrt() / rw as f32).min(3.0);
         let v = n.bewerte(&m);
-        if v > best.0 { best = (v, 2, 0, nx, ny); }
+        if sammeln { opt.push((2, m)); }
+        if v > best.0 { best = (v, 2, 0, nx, ny); if sammeln { wahl = opt.len() - 1; } }
     }}
+    if sammeln && wahl != usize::MAX { let ty = welt.GetType(u); daten::gefecht(sp, t, u, ty, w, &opt, wahl); }
     match best.1 {
         1 => {
             let f = feinde.iter().find(|f| f.u == best.2).unwrap();

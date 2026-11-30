@@ -30,7 +30,7 @@ fn imFeld(welt: &mut dyn Welt, z: &Zustand, x: i32, y: i32) -> bool {
     z.breite <= 0 || aufKarte(welt, z, x - z.ux, y - z.uy, 2)
 }
 
-pub fn an(z: &Zustand) -> bool { kampfModellNeu() && PAR(z.spieler).gefecht >= 0.5 }
+pub fn an(z: &Zustand) -> bool { PAR(z.spieler).gefecht >= 0.5 }
 
 #[derive(Clone, Copy)]
 struct Feind { u: Id, x: i32, y: i32, wert: i32, hp: i32, emp: i32, schaum: i32, rw: i32 }

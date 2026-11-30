@@ -106,7 +106,7 @@ pub fn bilanz(welt: &mut dyn Welt, z: &Zustand, l: &Lage) -> Bilanz {
         b.erzHaengtAnSelten += welt.GetOreCost(mapEMPMissile, sp);
     }
     // Neues Modell: der Bebauungsplan nennt, was im Horizont gebaut wird -- seine Kosten sind Erzbedarf
-    if kampfModellNeu() && par_.erzAusbau >= 0.5 {
+    if par_.erzAusbau >= 0.5 {
         for q in super::vorplan::reserviert(z) { b.bedarfErz += welt.GetOreCost(q.typ, sp); }
     }
     b.bedarfSelten = seltenZiel + seltenKampf;
@@ -157,28 +157,7 @@ pub fn erzWahl(welt: &mut dyn Welt, z: &Zustand, l: &Lage, b: &Bilanz) -> ErzWah
         <= l.arbFrei + stilllegbarS + erzGebunden - beansprucht(welt, l, M_ARB as i32, rangS, mapCommonOreSmelter);
     if mn > 0 && schm < 2 * mn && schm < MAX_MINEN as i32 && b.engpassErz > 0 && schmArbeiter && kitMoeglich(welt, z, mapCommonOreSmelter) {
         let mut n = (if b.engpassErz < b.routeErz { b.engpassErz } else { b.routeErz }) as f64 / (welt.GetOreCost(mapCommonOreSmelter, sp) + 1) as f64;
-        if schm >= 2 && PAR(sp).schmelzeSpaet > 1.0 { n /= PAR(sp).schmelzeSpaet; }   // dritte und weitere Schmelze spaeter
-        if schm >= 1 && PAR(sp).schmelzeEroeff >= 0.5 && super::forschung::eroeffnungBautNoch(welt, z, l) { n = 0.0; }
-        // PAR schmelzeRisiko (2026-11-21): eine weitere Schmelze samt Lastwagen kostet Erz, das sonst Kampffahrzeuge wuerden. Ist die
-        // eigene Armee (mit Tuermen) schwaecher als schmelzeRisiko x die feindliche, wartet sie -- ausser sie zahlt sich vor dem
-        // geschaetzten ersten Feindangriff aus. Gemessen ml2_11/ml4_05: Eden baute nach der Eroeffnung die zweite Schmelze und
-        // 6 Lastwagen dazu, hatte beim ersten Plymouth-Angriff (Tick 20-28k) Kampfwert 3-11 gegen 37-60 und verlor.
-        if schm >= 1 && n > 0.0 && PAR(sp).schmelzeRisiko > 0.0 {
-            let eigen = (z.eigeneArmee + z.eigeneWTWert) as f64;
-            // Massstab: die gesehene Feindarmee, was der Feind aufstellen kann, und das eigene Soll (darin die fruehe Abwehr gegen
-            // den erwarteten ersten Angriff -- zu Beginn hat der Feind noch keine Armee, die erste Schmelze kam trotzdem zu frueh)
-            let feind = z.feindArmee.max(z.feindPotenzial).max(z.sollArmee) as f64;
-            if eigen < PAR(sp).schmelzeRisiko * feind {
-                // Lastwagen der neuen Route: so viele wie die bestehenden Routen im Mittel haben (mindestens 3)
-                let lkwJe = (l.fz[ix(mapCargoTruck)] as f64 / schm.max(1) as f64).max(3.0);
-                let kosten = welt.GetOreCost(mapCommonOreSmelter, sp) as f64 + lkwJe * welt.GetOreCost(mapCargoTruck, sp) as f64;
-                let jeTick = b.routeErz.max(1) as f64 / PAR(sp).horizont.max(1.0);
-                let rueck = kosten / jeTick;
-                let t = welt.Tick();
-                let bis = if z.fwAngriff > t { (z.fwAngriff - t) as f64 } else { 0.0 };
-                if rueck > bis { n = 0.0; }
-            }
-        }
+        if schm >= 1 && super::forschung::eroeffnungBautNoch(welt, z, l) { n = 0.0; }
         if n > w.nutzen { w = ErzWahl { typ: mapCommonOreSmelter, nutzen: n }; }
     }
     let sel = l.geb[ix(mapRareOreSmelter)] + geplant(welt, z, mapRareOreSmelter) + l.kitsImSpiel[ix(mapRareOreSmelter)];

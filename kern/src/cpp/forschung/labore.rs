@@ -36,21 +36,19 @@ pub fn eroeffnungOffen(welt: &mut dyn Welt, z: &Zustand) -> Vec<i32> {
     if PAR(z.spieler).eroeffAus >= 0.5 { return Vec::new(); }   // Messschalter: altes Verhalten zum Vergleich
     // nur bei fruehem Angriff (geschaetzt aus Bau- und Fahrzeit zur naechsten Feindbasis, planung/scan.rs fruehWehr)
     if z.fwAngriff > 0 && z.fwAngriff as f64 > PAR(z.spieler).eroeffBis { return Vec::new(); }
-    // PAR kigaNachLynx (Nutzer 2026-11-21, Test fuer Eden): Kindergarten erst nach der mobilen Waffenplattform
     let spaet = kigaSperre(welt, z);
     // PAR eroeffFolge (Nutzer 2026-11-21, Test fuer Eden): Universitaet zuerst, Kindergarten erst wenn Uni und AdvancedLab stehen
     const FOLGE: [i32; 5] = [3305, 3304, 3401, 3408, 3851];
-    let liste: &[i32] = if PAR(z.spieler).eroeffFolge >= 0.5 { &FOLGE } else { &EROEFFNUNG };
+    let liste: &[i32] = &FOLGE;
     let mut v: Vec<i32> = liste.iter().copied().filter(|&id| techIndex(welt, id) >= 0 && !hatTechId(welt, z, id) && !(spaet && id == 3304)).collect();
     if spaet { v.retain(|&id| id != 3304); }
     v
 }
 
-/// PAR kigaNachLynx: 3304 (Kindergarten) gesperrt, solange 3851 (Mobile Waffenplattform) fehlt
+/// 3304 (Kindergarten) gesperrt, solange Universitaet oder AdvancedLab fehlen (eroeffFolge)
 pub fn kigaSperre(welt: &mut dyn Welt, z: &Zustand) -> bool {
-    if PAR(z.spieler).kigaNachLynx >= 0.5 && !hatTechId(welt, z, 3851) { return true; }
     // PAR eroeffFolge: 3304 erst, wenn Universitaet und AdvancedLab stehen (oder gebaut werden)
-    if PAR(z.spieler).eroeffFolge >= 0.5 {
+    {
         let steht = |welt: &mut dyn Welt, typ: i32| welt.PlayerBuildingEnum(z.spieler, typ).into_iter().any(|u| welt.IsLive(u));
         if !steht(welt, mapUniversity) || !steht(welt, mapAdvancedLab) { return true; }
     }
@@ -203,7 +201,7 @@ pub(super) fn belegteThemen(welt: &mut dyn Welt, z: &mut Zustand, typen: &[i32; 
 pub(super) fn laborBedienen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i32, typ: i32, lab: Id, typen: &[i32; 3], belegt: &mut [i32; 16], nb: &mut i32) -> Schritt {
     if let Some(s) = lynxVorrang(welt, z, l, t, typ, lab, typen) { return s; }
     if let Some(s) = laborNichtBereit(welt, z, typ, lab) { return s; }
-    // PAR kigaNachLynx: 3304 gilt als belegt, solange gesperrt (die Wahl ueberspringt belegte Themen)
+    // 3304 gilt als belegt, solange gesperrt (die Wahl ueberspringt belegte Themen)
     let (mut bel, mut nbel) = (*belegt, *nb);
     if kigaSperre(welt, z) && (nbel as usize) < 16 { bel[nbel as usize] = 3304; nbel += 1; }
     let ThemenWahl { mut idx, mut nm, art, gewaehlt, zielOffen, ltyp, anteilKolonie, anteilZiel, anteilMilitaer, anteilWirtschaft, warten } =
@@ -253,6 +251,7 @@ pub(super) fn laborBedienen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i
     }
     let wert = idx; // immer Tabellenindex (siehe Kalibrierung oben)
     welt.DoResearch(lab, wert, wiss);
+    daten::forschung(welt, z, l, wert, typ, wiss);   // Datensammler, nur beobachten
     if gewaehlt >= 0 { z.forschGestartet[gewaehlt as usize] += 1; }
     bereichMerken(z, lab, gewaehlt);
     z.forschungLab = lab; z.forschungWert = wert; z.forschungSeit = t;
@@ -282,7 +281,7 @@ pub(super) fn lynxVorrang(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i32
                 let ti2 = if th > 0 { if th < welt.GetTechCount() { th } else { techIndex(welt, th) } } else { -1 };
                 if ti2 == li { return Some(Schritt::Weiter); } // forscht schon den Lynx
                 if th > 0 || welt.IsBusy(lab) || welt.GetCurAction(lab) == moDoResearch {
-                    if bereit && (!kampfModellNeu() || laborBereit(welt, z, lab, typ)) {
+                    if bereit && laborBereit(welt, z, lab, typ) {
                         welt.DoStop(lab);
                         let lo = welt.Location(lab);
                         let x = edX(welt, z, lo);
@@ -302,7 +301,7 @@ pub(super) fn lynxVorrang(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i32
                     return Some(Schritt::Weiter);
                 }
                 if !welt.HasPower(lab) { return Some(Schritt::Weiter); }
-                if kampfModellNeu() && !laborBereit(welt, z, lab, typ) { return Some(Schritt::Weiter); }
+                if !laborBereit(welt, z, lab, typ) { return Some(Schritt::Weiter); }
                 let mut wiss = welt.GetNumAvailableScientists(z.spieler);
                 // Zu wenige frei: andere Labore geben bis auf einen ab, dann einmal kurz warten
                 if wiss < lti.max_scientists && z.lynxFreiSeit == 0 {
@@ -328,6 +327,7 @@ pub(super) fn lynxVorrang(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i32
                 if wiss > lti.max_scientists { wiss = lti.max_scientists; }
                 if wiss <= 0 { return Some(Schritt::Weiter); }
                 welt.DoResearch(lab, li, wiss);
+                daten::forschung(welt, z, l, li, typ, wiss);   // Datensammler, nur beobachten
                 bereichMerken(z, lab, 2);   // Lynx = Kampf
                 z.forschungLab = lab; z.forschungWert = li; z.forschungSeit = t;
                 let lo = welt.Location(lab);
@@ -357,7 +357,7 @@ pub(super) fn laborNichtBereit(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, l
     // 20 Ticks waere verschenkt und blockierte die anderen Labore in dieser Runde.
     // Die Engine nimmt Auftraege nur an, solange der Schaden unter 3/4 der Trefferpunkte liegt (IsEnabled 0x483710)
     // -- auch ein Gebaeude im Aufbau steht so lange still.
-    if kampfModellNeu() && !laborBereit(welt, z, lab, typ) {
+    if !laborBereit(welt, z, lab, typ) {
         if selten(welt, z, 5, 3000) {
             let lo = welt.Location(lab);
             let x = edX(welt, z, lo);
@@ -400,7 +400,7 @@ pub(super) fn themaFuerLabor(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, typ
     // Missionsmodus (Nutzer 2026-11-22: "Die KI darf im Missionsmodus das Forum bauen sowie Freizeitanlagen und bessere
     // Wohnmodule"): sobald die Basis steht, Freizeit (3306), Forum (5108) und die besseren Wohnmodule (8105 Plymouth, 8104
     // Eden) in die Kolonie-Forschung -- vorher blieb das Freizeitzentrum ueber 200 000 Ticks "Technik 3306 fehlt"
-    let koloniePlus: Vec<i32> = if super::super::modus::mission(z) && l.wohnraum >= 100 {
+    let koloniePlus: Vec<i32> = if super::super::modus::vh(z).kolonieAusbau && l.wohnraum >= 100 {
         let wohn = if welt.IsEden(z.spieler) { 8104 } else { 8105 };
         let raum = if PAR(z.spieler).raumhafen >= 0.5 { 5405 } else { 3306 };   // Raumhafen der Mission
         let spinne = if PAR(z.spieler).spinnen >= 0.5 && !welt.IsEden(z.spieler) { 5116 } else { 3306 };   // Legged Robots: Spinnenfabrik
@@ -416,7 +416,7 @@ pub(super) fn themaFuerLabor(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, typ
     let ltyp = laborTyp(welt, typ);
     // Kampf und Wirtschaft aus der Techbaum-Vorhersage (Nutzen pro Wegkosten); PAR forschKampf gewichtet den Kampf-Anteil
     // (Nutzer 2026-11-19: mehr Fokus auf Kampf -- Standard 1)
-    let anteilMilitaer = if nurKolonie { 0 } else { (dr.kampfForschung as f64 * PAR(z.spieler).forschKampf) as i32 };
+    let anteilMilitaer = if nurKolonie { 0 } else { (dr.kampfForschung as f64 * 10.0) as i32   /* forschKampf fest 10 */ };
     let anteilWirtschaft = if nurKolonie { 0 } else { dr.wirtschaft };
     // Eroeffnung: solange offen, nur ihre Themen (oder deren Voraussetzungen) in ihrer Reihenfolge; passt keines in dieses
     // Labor, bleibt es frei -- seine Wissenschaftler stehen der Eroeffnung zur Verfuegung
@@ -463,7 +463,7 @@ pub(super) fn themaFuerLabor(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, typ
     if uniZuerst { reihe[0].rang = 1e9; }
     // Missionsmodus: die fehlenden Kolonie-Techniken vorn in die Kolonie-Liste
     // Missionsmodus (aufstieg): schwerere Fahrgestelle und die Waffen der Paarungs-Arena vorn in die Kampf-Liste
-    if PAR(z.spieler).aufstieg >= 0.5 && super::super::modus::mission(z) {
+    if PAR(z.spieler).aufstieg >= 0.5 {
         let waffen: [i32; 3] = if welt.IsEden(z.spieler) { [5506, 8503, 10102] } else { [5602, 7103, 5508] };
         let mut tl: Vec<i32> = [5201, 8201].into_iter().chain(waffen).filter(|&t| !hatTechId(welt, z, t) && tb::tech(t).is_some_and(|tt| eigeneKostenT(welt, z, tt) >= 0)).collect();
         if !tl.is_empty() {
@@ -556,7 +556,7 @@ pub(super) fn konzentrieren(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i
     if !standardVolk(welt, l) {
         // forschungVorrang: Rang = Kuchen-Anteil des Bereichs (Fueller 0); Themen ohne gemerkten Bereich (Lynx-Vorrang)
         // werden nicht angetastet
-        let vorrang = PAR(z.spieler).forschungVorrang >= 0.5;
+        let vorrang = true;   // forschungVorrang fest
         let anteil = |b: i32| if (0..4).contains(&b) { anteile[b as usize] } else { 0 };
         let gNeu = if vorrang { anteil(bereich) } else { themaGruppe(welt, ti.id) };
         let mut warten = false;

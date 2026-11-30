@@ -5,7 +5,6 @@ use super::{GEBAEUDE, TECH_RAUMFAHRT, B_ZIEL};
 
 /// C++: void bauGruppe(Zustand& z, const Lage& l)  (op2_ki.hpp:2892)
 pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
-    stauLoesen(welt, z);
     let p = z.spieler;
     let t = welt.Tick();
     // Warteplatz der Gruppe: unter der Basis, frei von Gebaeuden und Erzwegen; alle 2000 Ticks neu pruefen (die Basis waechst)
@@ -71,14 +70,14 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     // PAR bauAbbruch (2026-11-20): ein aufgezeichneter Bau, der nach so vielen Ticks noch nicht steht, sperrt die Gruppe fuer
     // alles andere (mp4_08: ein Wachturm 33000 Ticks, Medical Center und Schmelze kamen nie). Die Welt kennt kein Loeschen
     // einzelner Auftraege: Platz sperren, BuildingGroup aufloesen und neu anlegen, die anderen offenen Plaetze freigeben.
-    let ab = PAR(p).bauAbbruch as i32;
+    let ab = 8000;   // bauAbbruch fest
     if ab > 0 && offen > 0 {
         let mut haengt: Option<usize> = None;
         for i in 0..z.anzahlPlaetze as usize {
             let q = z.plaetze[i];
             // Missionsmodus: ferne Plaetze (Aussenposten) bekommen Fahrzeit dazu -- die ConVecs holen jeden Bausatz daheim
             // (ml4_05: Seltenerz-Schmelze 40 Kacheln weg, Bausatz erst nach 7400 Ticks unterwegs)
-            let geduld = if super::super::modus::mission(z) {
+            let geduld = if super::super::modus::vh(z).ferneBauGeduld {
                 let d = ((((q.x0 as i32 - z.bx).pow(2) + (q.y0 as i32 - z.by).pow(2)) as f64).sqrt() - 15.0).max(0.0);
                 ab + (d * 150.0) as i32
             } else { ab };
@@ -94,7 +93,7 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
             // Missionsmodus: mit der Gruppe sind auch ihre Roehrenauftraege weg -- offen gefuehrte Roehren freigeben, sonst
             // wartete anschluss fuer immer auf sie (cm03: 6 Kacheln 130 000 Ticks, die Fahrzeugfabrik blieb ohne Personal).
             // Im Mehrspieler-Modus (noch) nicht, damit er gleich bleibt.
-            if super::super::modus::mission(z) {
+            if super::super::modus::vh(z).roehrenPflege {
                 for i in 0..z.anzahlRoehren.max(0) as usize { if z.roehren[i].zustand == 1 { z.roehren[i].zustand = 2; } }
             }
             melde(welt, z, "diagnose", q.typ as i32, q.x0 as i32, q.y0 as i32,
@@ -116,7 +115,7 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     // ein ConVec dafuer frei ist und eine Strukturfabrik in der Gruppe arbeitet. Gemessen 2026-11-19 mit 2: die
     // BuildingGroup baut die Liste trotzdem nacheinander ab, der zweite Bau wartete 6000-9000 Ticks und band sein Erz;
     // Sparring 2/9 statt 4/9 -- der Engpass sind die Arbeiter, nicht die Zahl der Auftraege
-    let gleichzeitig = (PAR(p).bauGleichzeitig as i32).max(1);
+    let gleichzeitig = 1;   // bauGleichzeitig fest
     if offen >= gleichzeitig || l.sf == 0 || !inGruppe(welt, z.bau, l.sf) { return; }
     if offen > 0 && offen >= welt.PlayerVehicleEnum(p).into_iter().filter(|&u| welt.GetType(u) == mapConVec && welt.IsLive(u)).count() as i32 { return; }
     // Erz der schon offenen Bauten (noch nicht bezahlt) zaehlt mit
@@ -136,9 +135,8 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
             return;
         }
         // Arbeiter-Wunsch: Fabrik + Bau zusammen; die Rangliste legt dafuer Unwichtigeres still
-        z.wunschArbeiter = sfArb + bauArb;
-        z.wunschRang = rang(welt, z, l, w.typ) + if w.bereich == B_ZIEL { 10 } else { 0 };
-        z.wunschSeit = welt.Tick();
+        let r = rang(welt, z, l, w.typ) + if w.bereich == B_ZIEL { 10 } else { 0 };
+        super::super::anmeldung::arbeiterWuenschen(welt, z, sfArb + bauArb, r);
         if selten(welt, z, 24, 3000) {
             let wn = name(welt, w.typ);
             melde(welt, z, "warte", w.typ, z.bx, z.by, &format!("Strukturfabrik bleibt still: {} braucht Arbeiter, die die Fabrik selbst bindet", wn));
@@ -159,7 +157,10 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
         }
         return;
     }
-    if bauAufzeichnen(welt, z, w.typ, &w.warum) { z.letzterBau = welt.Tick(); }
+    if bauAufzeichnen(welt, z, w.typ, &w.warum) {
+        z.letzterBau = welt.Tick();
+        daten::bau(welt, z, l, w.typ, w.bereich);   // Datensammler, nur beobachten
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------

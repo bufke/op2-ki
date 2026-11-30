@@ -6,15 +6,27 @@ use super::{GRUPPE_MAX, SCAN_TAKT, WERT_WT, WERT_LYNX, EMP_RADIUS, EMP_FLUG, EMP
 
 /// Warteplatz der Wache (zum Feind hin, mit gelaende hinter dem Pass), Sammelplatz (hinter der Kolonie), Basisrechteck
 #[derive(Clone, Copy)]
-pub(super) struct Plaetze { pub wx: i32, pub wy: i32, pub sx: i32, pub sy: i32, pub basis: Rect }
+pub struct Plaetze { pub wx: i32, pub wy: i32, pub sx: i32, pub sy: i32, pub basis: Rect }
 /// Sollzahlen: Fahrgestell, Waffe, Wache und Sammelgruppe (Fahrzeuge)
 #[derive(Clone, Copy)]
-pub(super) struct Soll { pub fz: i32, pub waffe: i32, pub wacheZiel: i32, pub sammelZiel: i32 }
+pub struct Soll { pub fz: i32, pub waffe: i32, pub wacheZiel: i32, pub sammelZiel: i32 }
 /// Bestand nach dem Einsammeln: Fahrzeuge in Wache (nw), Sammelgruppe (ns), Angriff (na) und Angriffswert (wa)
 #[derive(Clone, Copy)]
-pub(super) struct Bestand { pub nw: i32, pub ns: i32, pub na: i32, pub wa: i32 }
+pub struct Bestand { pub nw: i32, pub ns: i32, pub na: i32, pub wa: i32 }
 
-pub(super) fn kampfFuehrungInnen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i32) {
+/// Ergebnis der Truppenfuehrung fuer die Kampfplanung
+pub enum Truppenlage {
+    /// Missionen fuehren den Kampf (missionen::fuehren plant)
+    Mission,
+    /// ein Angriff laeuft (Aufmarsch, Rakete oder Angriff) -- nichts Neues planen
+    Laeuft,
+    /// frei: die Planung entscheidet ueber einen neuen Angriff
+    Frei { pl: Plaetze, soll: Soll, b: Bestand },
+}
+
+/// Truppenfuehrung (Rollen-Umbau Schritt 3): Plaetze, Gruppen, Sollzahlen und Beimischung, Reserve, Aussenposten, Streuner,
+/// Geleit, Verfolgen, Spinnen, Kontakt und Rueckzug; einen laufenden Angriff fortfuehren.
+pub fn truppenfuehrung(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i32) -> Truppenlage {
     let pl = plaetzeBestimmen(welt, z);
     gruppenAnlegen(welt, z, &pl);
     fabrikGruppe(welt, z, l);
@@ -30,26 +42,35 @@ pub(super) fn kampfFuehrungInnen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage,
     if missionen {
         if z.reserveZiel != 0 { let g = z.eingreif; welt.ClearTargCount(g); z.reserveZiel = 0; }
         let _ = streunerAufnehmen(welt, z, t, &pl, &soll);
-        super::super::missionen::fuehren(welt, z, l, t);
-        return;
+        return Truppenlage::Mission;
     }
     hinweis(welt, z, "ki::kampfFuehrung/reserve"); reserveFuehren(welt, z);
     aussenpostenVerteilen(welt, z, t, &pl);
     let mut b = streunerAufnehmen(welt, z, t, &pl, &soll);
     hinweis(welt, z, "ki::kampfFuehrung/geleit"); geleitSchutz(welt, z, t, &pl);
-    // 3. Angriff
-    hinweis(welt, z, "ki::kampfFuehrung/angriff");
-    let (feindWTWert, feindWTBasis) = feindTuerme(welt, z);
     hinweis(welt, z, "ki::kampfFuehrung/verfolgen"); verfolgen(welt, z);
     hinweis(welt, z, "ki::kampfFuehrung/spinnen"); spinnenEinsatz(welt, z);
     if z.kampfModus >= 2 {
         hinweis(welt, z, "ki::kampfFuehrung/kontakt"); bilanzKontakt(welt, z);
         hinweis(welt, z, "ki::kampfFuehrung/rueckzug"); let wg = z.wache; rueckzugPruefen(welt, z, wg);
-        hinweis(welt, z, "ki::kampfFuehrung/angriff");
     }
-    if z.kampfModus == 3 || z.kampfModus == 4 { aufmarschUndRakete(welt, z, t, &mut b); return; }
-    if z.kampfModus == 2 { angriffLaeuft(welt, z, &pl, &mut b); return; }
-    super::zermuerben::neuerAngriff(welt, z, l, t, &soll, &mut b, feindWTWert, feindWTBasis);
+    if z.kampfModus == 3 || z.kampfModus == 4 { aufmarschUndRakete(welt, z, t, &mut b); return Truppenlage::Laeuft; }
+    if z.kampfModus == 2 { angriffLaeuft(welt, z, &pl, &mut b); return Truppenlage::Laeuft; }
+    Truppenlage::Frei { pl, soll, b }
+}
+
+/// Kampfplanung (Rollen-Umbau Schritt 3): Missionen, oder ob und wohin ein neuer Angriff geht (Auftrag, Basisangriff,
+/// Zermuerben).
+pub fn kampfplanung(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i32, tl: &mut Truppenlage) {
+    match tl {
+        Truppenlage::Mission => super::super::missionen::fuehren(welt, z, l, t),
+        Truppenlage::Laeuft => {}
+        Truppenlage::Frei { soll, b, .. } => {
+            hinweis(welt, z, "ki::kampfFuehrung/angriff");
+            let (feindWTWert, feindWTBasis) = feindTuerme(welt, z);
+            super::zermuerben::neuerAngriff(welt, z, l, t, soll, b, feindWTWert, feindWTBasis);
+        }
+    }
 }
 
 /// Platz fuer eine ganze Wache: mindestens 85 % befahrbar im 11x11-Feld um (x, y). Nutzer 2026-11-22 (Bild): die Wache stand
@@ -342,8 +363,8 @@ fn sollzahlen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) -> Soll {
         sammelZiel = if angriffSoll > 0 { (angriffSoll + wert - 1) / wert } else { 0 };
         // Rust (kampfModell): wehrloser Feind (keine Armee, keine Tuerme) -- daheim droht nichts, also kommt alles in die
         // Angriffstruppe. Sonst blieb sie bei 1 Lynx, alles Weitere ging in die Reserve, und der Angriff (braucht 2) kam nie.
-        let haelt = super::super::modus::mission(z) && !super::super::modus::eigeneAngriffe(z, welt.Tick());
-        if kampfModellNeu() && PAR(z.spieler).wehrlos >= 0.5 && z.feindGeb > 0 && z.feindArmee == 0 && z.feindWT == 0 && !haelt { sammelZiel = sammelZiel.max(GRUPPE_MAX); }
+        let haelt = super::super::modus::vh(z).befehlsKampf && !super::super::modus::eigeneAngriffe(z, welt.Tick());
+        if PAR(z.spieler).wehrlos >= 0.5 && z.feindGeb > 0 && z.feindArmee == 0 && z.feindWT == 0 && !haelt { sammelZiel = sammelZiel.max(GRUPPE_MAX); }
         // Keine feste Obergrenze: vorhandene Fahrzeuge plus was Vorrat und Zufluss in der Reaktionszeit hergeben.
         let wacheOhne = wacheZiel; let sammelOhne = sammelZiel;
         let ks = welt.GetOreCost(fz, z.spieler) + welt.GetOreCost(waffe, z.spieler);
@@ -362,7 +383,7 @@ fn sollzahlen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) -> Soll {
         if sammelZiel < z.sammelZiel && sammelOhne >= z.sammelZiel { sammelZiel = z.sammelZiel; }
         // Seltenerz-Schmelze geht vor neuen Kampffahrzeugen, solange keine akute Bedrohung besteht.
         // Missionsmodus: Vorrang des befohlenen Aussenpostens -- neue Kampffahrzeuge warten, solange die Bedrohung unter 50 liegt
-        let roehren = super::super::modus::mission(z) && PAR(z.spieler).roehrenVorrang > 0.0 && (0..z.anzahlRoehren.max(0) as usize).any(|i| z.roehren[i].zustand == 1);
+        let roehren = PAR(z.spieler).roehrenVorrang > 0.0 && (0..z.anzahlRoehren.max(0) as usize).any(|i| z.roehren[i].zustand == 1);
         let posten = z.bedrohung < 50 && (super::super::zweitbasis::postenWartet(welt, z, l).is_some() || roehren);
         let sparen = ((l.seltenSpart || l.erzSpart) && (z.bedrohung as f64) < PAR(z.spieler).sparBedrohung) || posten;   // PAR sparBedrohung (50)
         if sparen { if wacheZiel > nw { wacheZiel = nw; } if sammelZiel > ns { sammelZiel = ns; } }
@@ -400,36 +421,29 @@ fn beimischungSetzen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, soll: &Soll
     // EMP-Beimischung: 25 % der Angriffstruppe, wenn die gemessene Verstaerkung den Aufpreis uebersteigt.
     let mut empN = 0;
     let mut empFz = fz;
-    if kampfModellNeu() {
-        // Rust (kampfModell): EMP-Anteil q und EMP-Traeger nach Staerke je Erz (Seltenerz doppelt) der ganzen Angriffstruppe:
-        // ((1-q) g x (1 + a q) + q g_EMP) / ((1-q) Kosten + q Kosten_EMP), q in 0 .. 50 % (Arena 8: a je Hauptwaffe).
-        if fz != 0 && sammelZiel >= 2 && waffe != mapEMP && einheitErforscht(welt, z, mapEMP) {
-            let s = z.spieler;
-            let kosten = |welt: &mut dyn Welt, f: i32, w: i32| (welt.GetOreCost(f, s) + welt.GetOreCost(w, s) + 2 * (welt.GetRareOreCost(f, s) + welt.GetRareOreCost(w, s))).max(1) as f64;
-            let gm = gegenwert(welt, s, fz, waffe, 1.0); let km = kosten(welt, fz, waffe);
-            let a = empVerstaerkung(waffe);
-            let mut best = gm / km; let mut bestQ = 0.0;
-            for ec in [mapLynx, fz] {
-                if !einheitErforscht(welt, z, ec) || welt.GetRareOreCost(ec, s) + welt.GetRareOreCost(mapEMP, s) > l.selten { continue; }
-                let ge = gegenwert(welt, s, ec, mapEMP, 1.0); let ke = kosten(welt, ec, mapEMP);
-                for i in 1..=5 {
-                    let q = i as f64 / 10.0;
-                    let v = ((1.0 - q) * gm * (1.0 + a * q) + q * ge) / ((1.0 - q) * km + q * ke);
-                    if v > best { best = v; bestQ = q; empFz = ec; }
-                }
+    // Rust (kampfModell): EMP-Anteil q und EMP-Traeger nach Staerke je Erz (Seltenerz doppelt) der ganzen Angriffstruppe:
+    // ((1-q) g x (1 + a q) + q g_EMP) / ((1-q) Kosten + q Kosten_EMP), q in 0 .. 50 % (Arena 8: a je Hauptwaffe).
+    if fz != 0 && sammelZiel >= 2 && waffe != mapEMP && einheitErforscht(welt, z, mapEMP) {
+        let s = z.spieler;
+        let kosten = |welt: &mut dyn Welt, f: i32, w: i32| (welt.GetOreCost(f, s) + welt.GetOreCost(w, s) + 2 * (welt.GetRareOreCost(f, s) + welt.GetRareOreCost(w, s))).max(1) as f64;
+        let gm = gegenwert(welt, s, fz, waffe, 1.0); let km = kosten(welt, fz, waffe);
+        let a = empVerstaerkung(waffe);
+        let mut best = gm / km; let mut bestQ = 0.0;
+        for ec in [mapLynx, fz] {
+            if !einheitErforscht(welt, z, ec) || welt.GetRareOreCost(ec, s) + welt.GetRareOreCost(mapEMP, s) > l.selten { continue; }
+            let ge = gegenwert(welt, s, ec, mapEMP, 1.0); let ke = kosten(welt, ec, mapEMP);
+            for i in 1..=5 {
+                let q = i as f64 / 10.0;
+                let v = ((1.0 - q) * gm * (1.0 + a * q) + q * ge) / ((1.0 - q) * km + q * ke);
+                if v > best { best = v; bestQ = q; empFz = ec; }
             }
-            empN = (bestQ * sammelZiel as f64 + 0.5) as i32;
-            if empN == 0 { empFz = fz; }
         }
-    } else if fz != 0 && sammelZiel >= 4 && waffe != mapEMP && hatTech(welt, z, 5508) {
-        let pm = (welt.GetOreCost(fz, z.spieler) + welt.GetOreCost(waffe, z.spieler)) as f64;
-        let ph = (welt.GetOreCost(fz, z.spieler) + welt.GetOreCost(mapEMP, z.spieler)) as f64;
-        let faktor = if einheitErforscht(welt, z, mapTiger) { 1.12 } else { 1.06 };
-        if pm > 0.0 && faktor > (3.0 * pm + ph) / (4.0 * pm) { empN = sammelZiel / 4; }
+        empN = (bestQ * sammelZiel as f64 + 0.5) as i32;
+        if empN == 0 { empFz = fz; }
     }
     // Rust: Stickyfoam-Anteil der Angriffstruppe (Stellschraube schaumAnteil, Plymouth, Lynx-Traeger)
     let mut schaumN = 0;
-    if kampfModellNeu() && PAR(z.spieler).schaumAnteil > 0.0 && fz != 0 && sammelZiel >= 3 && !welt.IsEden(z.spieler)
+    if PAR(z.spieler).schaumAnteil > 0.0 && fz != 0 && sammelZiel >= 3 && !welt.IsEden(z.spieler)
         && einheitErforscht(welt, z, mapStickyfoam) && einheitErforscht(welt, z, mapLynx) {
         schaumN = ((PAR(z.spieler).schaumAnteil * sammelZiel as f64 + 0.5) as i32).min(sammelZiel - empN - 1).max(0);
     }
@@ -510,7 +524,7 @@ fn streunerAufnehmen(welt: &mut dyn Welt, z: &mut Zustand, t: i32, pl: &Plaetze,
         if !welt.IsLive(u) || !kaempfer(welt, u) { continue; }
         alle += 1;
         if u == z.garDran || u == z.garRaus { continue; }   // gehoert gerade der Garage
-        if super::super::modus::mission(z) && super::super::zweitbasis::amPosten(welt, z, u) { continue; }   // Wache der zweiten Basis
+        if super::super::modus::vh(z).basenGetrennt && super::super::zweitbasis::amPosten(welt, z, u) { continue; }   // Wache der zweiten Basis
         if inGruppeG(welt, z.wache, u) || inGruppeG(welt, z.sammel, u) || inGruppeG(welt, z.angriff, u) || inGruppeG(welt, z.angriff2, u) || inGruppeG(welt, z.eingreif, u) { continue; }
         let mut aussen = false;
         for i in 0..6 { if aussen { break; } if z.aussenAn[i] != 0 && inGruppeG(welt, z.aussenGruppe[i], u) { aussen = true; } }
@@ -520,13 +534,13 @@ fn streunerAufnehmen(welt: &mut dyn Welt, z: &mut Zustand, t: i32, pl: &Plaetze,
         if aufGebaeude { continue; }
         if sicherNehmen(welt, z, z.wache, u) || sicherNehmen(welt, z, z.eingreif, u) { neu += 1; }
     }
-    if alle > z.kampfFzAnzahl { z.letztesKampfFz = t; }                 // fuer die Selbstpruefung
+    if alle > z.kampfFzAnzahl { super::super::anmeldung::kampfFzGesehen(z, t); }                 // fuer die Selbstpruefung
     z.kampfFzAnzahl = alle;
     if neu != 0 { heim(welt, z, wx, wy, basis, Some("Kampffahrzeuge ohne Gruppe aufgenommen")); }
     // Missionsmodus (aufstieg, Nutzer 2026-11-22: "Fahrzeuge mit der Forschung besser werden"): leichtere Fahrgestelle als das
     // gewaehlte wechseln aus der Sammelgruppe in die Reserve (verteidigen weiter); die Fabrik fuellt die Luecke mit dem neuen
     // Fahrgestell. EMP- und Stickyfoam-Beimischung bleiben. Je Takt hoechstens zwei, damit die Truppe nie leer ist.
-    if PAR(z.spieler).aufstieg >= 0.5 && super::super::modus::mission(z) && fz != 0 && t % 400 < TAKT {
+    if PAR(z.spieler).aufstieg >= 0.5 && fz != 0 && t % 400 < TAKT {
         let stufe = |typ: i32| match typ { x if x == mapTiger => 3, x if x == mapPanther => 2, x if x == mapLynx => 1, _ => 0 };
         let mut n = 0;
         let alt: Vec<Id> = welt.GroupEnumerator(z.sammel).into_iter().filter(|&v| welt.IsLive(v) && stufe(welt.GetType(v)) > 0
@@ -542,7 +556,7 @@ fn streunerAufnehmen(welt: &mut dyn Welt, z: &mut Zustand, t: i32, pl: &Plaetze,
     gruppenWert(welt, z.sammel, &mut ns);
     let wa = angriffWert(welt, z, &mut na);
     z.wacheAnzahl = nw;
-    { let mut nr = 0; gruppenWert(welt, z.eingreif, &mut nr); z.gruppenBedarf = if fz != 0 && (nw < wacheZiel || ns < sammelZiel || nr < z.reserveZiel) { 1 } else { 0 }; }
+    { let mut nr = 0; gruppenWert(welt, z.eingreif, &mut nr); super::super::anmeldung::kampfBedarfMelden(z, fz != 0 && (nw < wacheZiel || ns < sammelZiel || nr < z.reserveZiel)); }
     Bestand { nw, ns, na, wa }
 }
 
@@ -568,7 +582,6 @@ fn feindTuerme(welt: &mut dyn Welt, z: &mut Zustand) -> (i32, i32) {
             p += 1;
         }
     }
-    if !kampfModellNeu() { feindWTBasis = feindWTWert; }
     (feindWTWert, feindWTBasis)
 }
 
@@ -637,7 +650,7 @@ fn angriffLaeuft(welt: &mut dyn Welt, z: &mut Zustand, pl: &Plaetze, b: &mut Bes
     let _ = wa;
     let abbruch = abbruchGrund(welt, z, na, &mut nw);
     if let Some(abbruch) = abbruch { angriffBeenden(welt, z, na, pl, abbruch); return; }
-    if kampfModellNeu() && PAR(z.spieler).welle >= 1.0 { let w = PAR(z.spieler).welle as i32; welleNachschub(welt, z, w); }
+    if PAR(z.spieler).welle >= 1.0 { let w = PAR(z.spieler).welle as i32; welleNachschub(welt, z, w); }
     // Befehl "halten": die Truppe steht am Punkt und bewacht den Bereich (Warte- und Schutzrechteck wie beim Aufmarsch),
     // statt weiterzuziehen; alle 2000 Ticks neu gesetzt
     if let Some((hx, hy)) = super::super::befehl::halten(z) {

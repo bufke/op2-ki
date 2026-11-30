@@ -1,6 +1,7 @@
 //! Hauptablauf: start() beim Missionsstart, schritt() je TAKT (Reihenfolge aller Bereiche), Buchfuehrung (Ziel, Verluste, Sieg, Zufluss).
 use super::*;
 use super::super::*;
+use super::super::basiswelt::fuerJedeBasisIn;
 use super::{WERTUNG_TICK, SCAN_TAKT, B_ANZAHL, GEBAEUDE, OreTypeCommon, Bar3, Bar2, VariantRandom, KI_MESSUNG};
 
 /// C++: void start(Zustand& z, int spieler, LOCATION ursprung, int breite, int hoehe, int x, int y, bool ausruestung, int ziel = 1, int startStufe = 0, int zi  (op2_ki.hpp:7016)
@@ -11,6 +12,7 @@ pub fn start(welt: &mut dyn Welt, z: &mut Zustand, spieler: i32, ursprung: Loc, 
     z.plaetze = [Platz::default(); 48];
     z.roehren = [Roehre::default(); 48];
     z.aktiv = 1; z.spieler = spieler;
+    z.basen = [Basis::null(); MAX_BASEN]; z.anzahlBasen = 0; z.aktiveBasis = 0;   // nur die Startbasis (Schritt 6.1)
     super::super::modus::zuruecksetzen(z);
     super::super::befehl::zuruecksetzen(z);
     parameterLaden(welt, z);                             // Stellschrauben (Standard oder KI-Parameter-P<n>.txt)
@@ -42,7 +44,7 @@ pub fn start(welt: &mut dyn Welt, z: &mut Zustand, spieler: i32, ursprung: Loc, 
     z.techGemeldet = [0; 512]; z.naechsteTechPruefung = 0;
     z.moralFrei = 0; z.naechsteVerteilung = 0; z.fabrikStill = 0;
     for i in 0..MAX_VF { z.fabrikStillW[i] = 0; z.fabrikDrin[i] = 0; }
-    z.wunschArbeiter = 0; z.wunschRang = 0; z.wunschSeit = 0;
+    super::super::anmeldung::zuruecksetzen(z);
     z.naechsterScan = 0; z.feindArmee = 0; z.feindNah = 0; z.feindGeb = 0; z.feindX = 0; z.feindY = 0;
     z.feindBestWert = 0; z.feindBestTyp = 0; z.feindBestWaffe = 0;
     for i in 0..4 { z.forschGestartet[i] = 0; }
@@ -83,13 +85,12 @@ pub fn start(welt: &mut dyn Welt, z: &mut Zustand, spieler: i32, ursprung: Loc, 
         welt.Tick(), spieler, breite, hoehe, x, y, z.ux, z.uy, if welt.IsEden(spieler) { 1 } else { 0 }, ziel, startStufe));
     p.schreiben(welt);
     z.zielWert = if zielWert > 0 { zielWert } else { 500 };
-    if PAR(z.spieler).lernen != 0.0 { wissenLaden(welt, z); }
-    else { melde(welt, z, "lernen", mapNone, z.bx, z.by, "Langzeit-Wissen aus (lernen=0) -- Lauf mit festen Parametern"); }
+    { melde(welt, z, "lernen", mapNone, z.bx, z.by, "Langzeit-Wissen aus (lernen=0) -- Lauf mit festen Parametern"); }
     if ausruestung {
         startausruestung(welt, z, x, y, startStufe);
         // PAR startBaken (2026-11-21): die Baken vor der Startbasis erfassen -- sonst kennt platzFrei sie noch nicht und setzt ein
         // Gebaeude auf den Minenplatz (ml2_31 Platz 1: Robo-Miner kam nie an die Bake, keine Mine, Platz 1 verlor 16 von 16)
-        if startStufe >= 3 && PAR(z.spieler).startBaken >= 0.5 { super::erz::bakenErfassen(welt, z, 0); }
+        if startStufe >= 3 { super::erz::bakenErfassen(welt, z, 0); }
         if startStufe >= 3 { basisAufbauen(welt, z); }
         bakenSichern(welt, z);
     }
@@ -145,7 +146,8 @@ pub fn schritt(welt: &mut dyn Welt, z: &mut Zustand) {
     let t = welt.Tick();
     // Gefechtsfuehrung (Rust): jeder AIProc-Aufruf, solange gekaempft wird
     g_kraftSpieler.with(|v| v.set(z.spieler));
-    super::gefecht::fuehren(welt, z);
+    let rolle = super::super::rollen::aktiv(z);   // die Bereiche laufen ueber die aktive Rolle (rollen.rs)
+    rolle.gefecht(welt, z);
     if t < z.naechsterSchritt { return; }
     z.naechsterSchritt = t + TAKT;
     hinweis(welt, z, "ki::anfang");
@@ -164,39 +166,28 @@ pub fn schritt(welt: &mut dyn Welt, z: &mut Zustand) {
     zuflussMessen(welt, z, &l, t);
     hinweis(welt, z, "ki::arbeitErheben"); arbeitErheben(welt, z, &mut l);      // nach dem letzten erhebe(): Arbeiter-Rangliste und Vormerkungen
     z.erzUeberschuss = if bilanz(welt, z, &l).engpassErz <= 0 { 1 } else { 0 };
-    // Ohne Kommandozentrale: der ConVec mit dem CC-Bausatz baut auf dem Mittelplatz.
-    super::bau::vorratPruefen(welt, z);   // Bausaetze zu Spielbeginn? vor dem ersten Bauauftrag
-    hinweis(welt, z, "ki::bauGruppe"); bauGruppe(welt, z, &l);
-    hinweis(welt, z, "ki::vorrat"); super::bau::vorratAufbauen(welt, z);   // Bausaetze, die schon in den Buchten liegen
-    hinweis(welt, z, "ki::arbeit"); arbeit(welt, z, &l);            // Arbeiter-Rangliste: stilllegen / einschalten
-    if t % 200 < TAKT { hinweis(welt, z, "ki::leerlauf"); leerlauf(welt, z, &l); }   // untaetige Gebaeude bei Personalmangel stilllegen
-    hinweis(welt, z, "ki::fahrzeuge"); fahrzeuge(welt, z, &l);
-    hinweis(welt, z, "ki::kampfFuehrung"); kampfFuehrung(welt, z, &l);
-    super::kampf::kamera(welt, z);
-    hinweis(welt, z, "ki::empRakete"); empRaketeBauen(welt, z, &l);     // Plymouth: EMP-Rakete im Raumhafen
-    hinweis(welt, z, "ki::garage"); garageAblauf(welt, z, &l);
-    hinweis(welt, z, "ki::reparatur"); reparatur(welt, z, &l);          // beschaedigte Gebaeude reparieren
-    hinweis(welt, z, "ki::seltenErz"); seltenErz(welt, z, &l);          // vor erz(): reserviert den Robo-Miner fuer Seltenerz
-    hinweis(welt, z, "ki::erz"); erz(welt, z, &l);
-    super::zweitbasis::schritt(welt, z, &l);   // Erweiterung (Rust), nur mit PAR.zweitbasis
-    super::erweiterung::passMauern(welt, z);
-    if !super::befehl::drehbuch(z) { super::mauer::zugangSchritt(welt, z); }   // Rust, nur mit PAR.zugangMauer   // Erweiterung (Rust), nur mit PAR.gelaende
-    hinweis(welt, z, "ki::vorplan"); super::vorplan::planen(welt, z, &l);   // Bebauungsplan (Rust)
-    hinweis(welt, z, "ki::anschluss"); anschluss(welt, z, &l);         // Roehren ueber die BuildingGroup
-    super::bezirke::roehrenSchritt(welt, z);   // Missionsmodus (PAR bezirke): Roehrenachsen zu den Bezirken
-    if !super::befehl::drehbuch(z) { super::bezirke::festungSchritt(welt, z); }   // Missionsmodus: Tuerme der Raumhafen-Festung
-    if !super::befehl::drehbuch(z) { super::zweitbasis::spinnenSchritt(welt, z); }   // Missionsmodus, Plymouth: Spinnen je Basis
+    // Bereiche ueber die Rolle (Standard = bisheriger Code, Reihenfolge unveraendert). Was einer Basis gehoert, laeuft je
+    // Basis (zustand/basis.rs) und sieht die Welt durch ihre BasisWelt (basiswelt.rs; Schritt 6.2: bisher nur die Startbasis,
+    // die alles sieht); Personal, Kampf und das Gruenden sind spielerweit.
+    fuerJedeBasisIn(welt, z, |welt, z, _| rolle.bau(welt, z, &l));
+    rolle.personal(welt, z, &l, t);
+    fuerJedeBasisIn(welt, z, |welt, z, _| rolle.fahrzeuge(welt, z, &l));
+    rolle.kampf(welt, z, &l);
+    fuerJedeBasisIn(welt, z, |welt, z, _| { rolle.reparatur(welt, z, &l); rolle.erz(welt, z, &l); });
+    rolle.zweitbasis(welt, z, &l);
+    fuerJedeBasisIn(welt, z, |welt, z, _| {
+        rolle.verteidigung(welt, z);
+        rolle.kolonie(welt, z, &l);
+        rolle.roehren(welt, z, &l);
+        rolle.sonderbauten(welt, z);
+    });
     super::befehl::schritt(welt, z, &l);   // Befehle der Mission: Fahrzeuge der Phase, Phase fertig, Angriffsstand
-    hinweis(welt, z, "ki::vorhersageMelden"); vorhersageMelden(welt, z, &l);   // Techbaum-Vorhersage in die Spur (alle 10000 Ticks)
-    hinweis(welt, z, "ki::laborBedarf"); laborBedarf(welt, z, &l);        // fehlt der Forschung ein Labor? (alle 1000 Ticks)
-    hinweis(welt, z, "ki::selbstpruefung"); selbstpruefung(welt, z, &l);   // Widersprueche erkennen (alle 2000 Ticks)
-    hinweis(welt, z, "ki::forschung"); forschung(welt, z, &l);
-    hinweis(welt, z, "ki::ausbildung"); ausbildung(welt, z, &l);        // Uni: Wissenschaftler ausbilden
-    hinweis(welt, z, "ki::wissenschaftlerVerteilen"); wissenschaftlerVerteilen(welt, z, &l);   // laufende Forschungen
-    hinweis(welt, z, "ki::raumfahrt"); raumfahrt(welt, z, &l); solarSatellit(welt, z, &l);
+    rolle.forschung(welt, z, &l);
+    rolle.raumfahrt(welt, z, &l);
     if t >= z.naechsteSpur {
         z.naechsteSpur = t + SPUR_TAKT;
         hinweis(welt, z, "ki::spur"); spur(welt, z, &l);
+        daten::lage(welt, z, &l);   // Datensammler (OP2KI_DATEN), nur beobachten
         if welt.Tick() % 1000 < SPUR_TAKT { hinweis(welt, z, "ki::lkwDiagnose"); lkwDiagnose(welt, z); }
     }
     if KI_MESSUNG { messung(welt, z); }
@@ -300,9 +291,9 @@ pub(super) fn wertungUndSpeichern(welt: &mut dyn Welt, z: &mut Zustand, t: i32) 
         let lp = laufPunkte(welt, z);
         melde(welt, z, "lernen", mapNone, z.bx, z.by, &format!("Wertung bei Tick {}: {} Punkte (Ziel {} {}, zerstoert {}, verloren {}, hoechstens {} Einwohner)",
             wertungTick(z.spieler), lp, z.ziel, if z.zielErreicht != 0 { "erreicht" } else { "offen" }, z.zerstoertWert, z.verlorenWert, z.maxBew));
-        hinweis(welt, z, "ki::wissenSpeichern"); wissenSpeichern(welt, z);
+        hinweis(welt, z, "ki::wissenSpeichern"); ergebnisSchreiben(welt, z);
     }
-    if t >= z.naechstesSpeichern && z.bewertet == 0 { hinweis(welt, z, "ki::wissenSpeichern"); wissenSpeichern(welt, z); z.naechstesSpeichern = t + 5000; }
+    if t >= z.naechstesSpeichern && z.bewertet == 0 { hinweis(welt, z, "ki::wissenSpeichern"); ergebnisSchreiben(welt, z); z.naechstesSpeichern = t + 5000; }
 }
 
 /// Zufluss messen: Netto-Aenderung des Vorrats je 1000 Ticks, gleitend gemittelt. Bei vollem Lager zaehlt die Messung nicht.

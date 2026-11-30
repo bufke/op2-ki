@@ -12,7 +12,7 @@ pub fn seltenErz(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     let t = welt.Tick();
     // Missionsmodus: jede Basis ihre eigene Seltenerz-Mine (die der zweiten Basis zaehlt daheim nicht mit), jede Mine zur
     // naechsten Seltenerz-Schmelze
-    let mission = super::super::modus::mission(z);
+    let mission = super::super::modus::vh(z).basenGetrennt;
     let mineDaheim = if mission {
         let r2 = { let r = PAR(p).minenUmkreis.max(35.0); (r * r) as i32 };
         welt.PlayerBuildingEnum(p, mapRareOreMine).into_iter().any(|m| { let ml = welt.Location(m); let (mx, my) = exy(welt, z, ml); abstand2(welt, mx, my, z.bx, z.by) <= r2 })
@@ -131,7 +131,7 @@ pub(super) fn seltenRoute(welt: &mut dyn Welt, z: &mut Zustand, p: i32, mine: Id
     if welt.TotalUnitCount(z.seltenGruppe[gu]) < 2 {
         let mut lkw = welt.PlayerVehicleEnum(p);
         // Missionsmodus: der naechste Lastwagen (die zweite Basis baut ihre eigenen)
-        if super::super::modus::mission(z) { let sl = welt.Location(schmelze); lkw.sort_by_key(|&u| { let ul = welt.Location(u); abstand2(welt, ul.x, ul.y, sl.x, sl.y) }); }
+        if super::super::modus::vh(z).basenGetrennt { let sl = welt.Location(schmelze); lkw.sort_by_key(|&u| { let ul = welt.Location(u); abstand2(welt, ul.x, ul.y, sl.x, sl.y) }); }
         for u in lkw {
             if welt.GetType(u) != mapCargoTruck || welt.IsBusy(u) || !welt.IsLive(u) { continue; }
             if lastwagenVergeben(welt, z, u) { continue; }

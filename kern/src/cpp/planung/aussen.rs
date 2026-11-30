@@ -1,16 +1,11 @@
-//! Aussenposten: gefaehrdet?, Wachen dort (Hand: aussenSchwach, Netz: truppAbwehr), Turm fehlt.
+//! Aussenposten: gefaehrdet?, Wachen dort (PAR aussenWache: aussenSchwach), Turm fehlt.
 use super::*;
 use super::super::*;
 use super::{SCAN_TAKT, WERTUNG_TICK, WERT_WT, WERT_LYNX, MAX_WT, AUSSEN_R, B_KOLONIE, B_ZIEL, B_WIRTSCHAFT, B_VERTEIDIGUNG, B_ANZAHL, BEREICH, TECH_SELTENERZ, GEBAEUDE, snp, ix};
 
 /// C++: bool aussenGefaehrdet(const Zustand& z, int i)  (op2_ki.hpp:1439)
 pub fn aussenGefaehrdet(welt: &mut dyn Welt, z: &Zustand, i: i32) -> bool {
-    if kampfModellNeu() && PAR(z.spieler).schwachAussen >= 0.5 {
-        let iu = i as usize;
-        if z.aussenId[iu] == 0 { return false; }
-        if z.aussenAngriff[iu] != 0 && welt.Tick() - z.aussenAngriff[iu] < 10000 { return true; }
-        return aussenSchwach(welt, z, i) > 0;
-    }
+
     let i = i as usize;
     if z.aussenId[i] == 0 || z.bedrohung == 0 { return false; }
     if z.aussenAngriff[i] != 0 && welt.Tick() - z.aussenAngriff[i] < 10000 { return true; }
@@ -21,7 +16,7 @@ pub fn aussenGefaehrdet(welt: &mut dyn Welt, z: &Zustand, i: i32) -> bool {
 pub fn aussenFahrzeuge(welt: &mut dyn Welt, z: &Zustand, i: i32) -> i32 {
     if !aussenGefaehrdet(welt, z, i) { return 0; }
     let iu = i as usize;
-    if kampfModellNeu() && (PAR(z.spieler).schwachAussen >= 0.5 || PAR(z.spieler).truppAbwehr >= 0.5) {
+    if PAR(z.spieler).aussenWache >= 0.5 {
         let n = aussenSchwach(welt, z, i);
         return if z.aussenAngriff[iu] != 0 && welt.Tick() - z.aussenAngriff[iu] < 10000 { n.max(2) } else { n };
     }
@@ -47,7 +42,6 @@ pub fn aussenSchwach(welt: &mut dyn Welt, z: &Zustand, i: i32) -> i32 {
     let iu = i as usize;
     if z.aussenId[iu] == 0 || z.feindArmee <= 0 { return 0; }
     let sp = z.spieler;
-    if PAR(sp).truppAbwehr >= 0.5 && super::truppplan::geladen(welt) { return aussenSchwachNetz(welt, z, iu); }
     let mut eigene: Vec<(i32, i32, i32)> = Vec::new();
     for u in welt.PlayerVehicleEnum(sp) {
         if !welt.IsLive(u) { continue; }
@@ -83,44 +77,3 @@ pub fn aussenSchwach(welt: &mut dyn Welt, z: &Zustand, i: i32) -> i32 {
     mehr.min(grenze)
 }
 
-/// Rust (PAR truppAbwehr, Truppnetz aus Feindsicht): lohnt sich fuer die Feindarmee ein Ueberfall auf Aussenposten i mehr
-/// als einer auf die Basis (bzw. als truppMin)? Dann so viele zusaetzliche Wachen (Lynx), bis er sich nicht mehr lohnt.
-pub(super) fn aussenSchwachNetz(welt: &mut dyn Welt, z: &Zustand, iu: usize) -> i32 {
-    use super::truppplan as tp;
-    let sp = z.spieler;
-    let aus: Id = z.aussenId[iu];
-    if !welt.IsLive(aus) { return 0; }
-    let Some(k) = tp::zielKlasse(welt.GetType(aus)) else { return 0 };
-    let mut feind = Vec::new(); let mut feindUs = Vec::new();
-    let mut p = 0;
-    while p < welt.NoPlayers() {
-        if p == sp || welt.IsAlliedTo(sp, p) { p += 1; continue; }
-        feind.extend(tp::kampfFz(welt, z, p));
-        for u in welt.PlayerVehicleEnum(p) { if welt.IsLive(u) && kampfWert(welt, u) > 0 { feindUs.push(u); } }
-        p += 1;
-    }
-    if feind.is_empty() { return 0; }
-    let anteil = tp::gebAnteil(welt, &feindUs);
-    let ang = tp::seite(feind, anteil, (z.feindX, z.feindY));
-    let eigene = tp::kampfFz(welt, z, sp);
-    let tuerme = tp::tuermeVon(welt, z, sp);
-    let basis = (z.bx, z.by);
-    let ta = welt.GetType(aus); let wAus = tp::zielWert(welt, ta, sp);
-    let ziel = ((z.aussenX[iu], z.aussenY[iu]), k, wAus);
-    let wCC = tp::zielWert(welt, mapCommandCenter, sp);
-    let ver = tp::seite(eigene.clone(), 0.0, basis);
-    let (_, infoB) = tp::routenMit(welt, z, &ang, &ver, &tuerme, basis);
-    let eBasis = tp::besterPlan(&ang, &ver, &tuerme, (basis, 0, wCC), &infoB, basis, 1.0).map_or(0.0, |b| b.ertrag);
-    let schwelle = eBasis.max(PAR(sp).truppMin as f32);
-    let lynx = welt.GetOreCost(mapLynx, sp) + welt.GetOreCost(mapLaser, sp).max(welt.GetOreCost(mapMicrowave, sp));
-    let grenze = (z.eigeneMobil / WERT_LYNX / 3).max(1);
-    for mehr in 0..=grenze {
-        let mut v = eigene.clone();
-        for _ in 0..mehr { v.push((ziel.0 .0, ziel.0 .1, lynx)); }
-        let ver = tp::seite(v, 0.0, basis);
-        let (_, info) = tp::routenMit(welt, z, &ang, &ver, &tuerme, ziel.0);
-        let e = tp::besterPlan(&ang, &ver, &tuerme, ziel, &info, basis, 1.0).map_or(0.0, |b| b.ertrag);
-        if e <= schwelle { return mehr; }
-    }
-    grenze
-}

@@ -173,7 +173,6 @@ pub(super) fn unterwegsMessen(welt: &mut dyn Welt, z: &mut Zustand, geb: i32) {
     let par_ = PAR(z.spieler);
     {
         let mut unterwegs = 0;
-        let neu = kampfModellNeu();
         let (mut neuId, mut neuD, mut neuN) = ([0i32; 128], [0i32; 128], 0usize);
         let mut heim = 0;
         let mut zurueck = 0.0f64;
@@ -196,27 +195,25 @@ pub(super) fn unterwegsMessen(welt: &mut dyn Welt, z: &mut Zustand, geb: i32) {
                     let f = if dHeim <= 15.0 || dHeim <= dUns { 1.0 } else { (1.0 - (dHeim - dUns) / 30.0).clamp(0.0, 1.0) };
                     zurueck += w as f64 * f;
                 }
-                if neu {
-                    // Rust (kampfModell): nur, was auf uns zukommt -- seit dem letzten Scan mehr als 2 Kacheln naeher an der
-                    // eigenen Basis. Stehende Wachen an Aussenposten oder Paessen sperren sonst jeden Angriff (mp4_12).
-                    let d = (abstand2(welt, ex, ey, z.bx, z.by) as f64).sqrt() as i32;
-                    let vorher = (0..z.unterwegsN as usize).find(|&i| z.unterwegsId[i] == u).map(|i| z.unterwegsD[i]);
-                    if neuN < 128 { neuId[neuN] = u; neuD[neuN] = d; neuN += 1; }
-                    let naeher = vorher.is_some_and(|v| d < v - 2);
-                    if draussen && naeher { unterwegs += w; }
-                    // Drohung fuer die Kolonie: im Nahradius und entweder im Anmarsch oder naeher an uns als an der
-                    // eigenen Basis. Die Heimwache vor der Feindbasis bedroht nichts, auch wenn die Basen nah beieinander liegen.
-                    let dFeind = if geb == 0 { i32::MAX } else { abstand2(welt, ex, ey, z.feindX, z.feindY) };
-                    let dEigen = abstand2(welt, ex, ey, z.bx, z.by);
-                    if (dEigen as f64) < par_.nahRadius * par_.nahRadius && (naeher || dEigen < dFeind) { drohung += w; }
-                } else if draussen { unterwegs += w; }
+                // Rust (kampfModell): nur, was auf uns zukommt -- seit dem letzten Scan mehr als 2 Kacheln naeher an der
+                // eigenen Basis. Stehende Wachen an Aussenposten oder Paessen sperren sonst jeden Angriff (mp4_12).
+                let d = (abstand2(welt, ex, ey, z.bx, z.by) as f64).sqrt() as i32;
+                let vorher = (0..z.unterwegsN as usize).find(|&i| z.unterwegsId[i] == u).map(|i| z.unterwegsD[i]);
+                if neuN < 128 { neuId[neuN] = u; neuD[neuN] = d; neuN += 1; }
+                let naeher = vorher.is_some_and(|v| d < v - 2);
+                if draussen && naeher { unterwegs += w; }
+                // Drohung fuer die Kolonie: im Nahradius und entweder im Anmarsch oder naeher an uns als an der
+                // eigenen Basis. Die Heimwache vor der Feindbasis bedroht nichts, auch wenn die Basen nah beieinander liegen.
+                let dFeind = if geb == 0 { i32::MAX } else { abstand2(welt, ex, ey, z.feindX, z.feindY) };
+                let dEigen = abstand2(welt, ex, ey, z.bx, z.by);
+                if (dEigen as f64) < par_.nahRadius * par_.nahRadius && (naeher || dEigen < dFeind) { drohung += w; }
             }
             p += 1;
         }
-        if neu { z.unterwegsN = neuN as i32; z.unterwegsId = neuId; z.unterwegsD = neuD; }
+        z.unterwegsN = neuN as i32; z.unterwegsId = neuId; z.unterwegsD = neuD;
         z.feindArmeeHeim = heim;
         z.feindArmeeZurueck = zurueck as i32;
-        z.feindDrohung = if neu { drohung } else { z.feindNah };
+        z.feindDrohung = drohung;
         z.feindUnterwegs = unterwegs;
     }
 }

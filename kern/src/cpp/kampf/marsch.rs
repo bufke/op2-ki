@@ -11,7 +11,7 @@ struct Marsch { punkte: Vec<(i32, i32)>, i: usize, seit: i32, ziel: (i32, i32) }
 
 thread_local! { static MARSCH: RefCell<[[Option<Marsch>; 2]; 8]> = RefCell::new(Default::default()); }
 
-pub fn an(z: &Zustand) -> bool { PAR(z.spieler).marschSammeln >= 0.5 }
+pub fn an(_z: &Zustand) -> bool { true }   // marschSammeln fest
 
 /// Neuer Angriff: alte Marschwege vergessen
 pub fn zuruecksetzen(z: &Zustand) { MARSCH.with(|m| m.borrow_mut()[(z.spieler & 7) as usize] = [None, None]); }

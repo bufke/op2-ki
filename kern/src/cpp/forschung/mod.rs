@@ -153,7 +153,7 @@ pub fn themaWaehlen(welt: &mut dyn Welt, z: &Zustand, lab: i32, name: &mut Strin
         if welt.GetPlayerHasTech(i, z.spieler) { continue; }
         if ti.lab != lab { continue; }
         if techVerteuert(welt, z, ti.id) { continue; } // wartet auf die Seltenerz-Mine (Lueckenfueller nahm 5317)
-        { let id = ti.id; let frei = crate::cpp::modus::mission(z) && (id == 3306 || id == 3406);   // Missionsmodus: Freizeit erlaubt (Nutzer 2026-11-22)
+        { let id = ti.id; let frei = crate::cpp::modus::vh(z).kolonieAusbau && (id == 3306 || id == 3406);   // Missionsmodus: Freizeit erlaubt (Nutzer 2026-11-22)
           if !frei && (id == 3301 || id == 3302 || id == 3306 || id == 3406) { continue; } } // Moraltest: kostet Moral
         let kosten = if welt.IsEden(z.spieler) { ti.eden_cost } else { ti.plymouth_cost };
         if kosten <= 0 { continue; } // 0 = frei, -1 = nicht erforschbar
@@ -239,7 +239,7 @@ pub fn zielThema(welt: &mut dyn Welt, z: &Zustand, zielTech: i32, lab: i32, bele
         if kosten <= 0 { continue; } // frei: kommt mit den Voraussetzungen
         if techVerteuert(welt, z, ti.id) { continue; } // wartet auf die Seltenerz-Mine
         // GORF-Forschung raus (Spieler)
-        { let id = ti.id; let frei = crate::cpp::modus::mission(z) && (id == 3306 || id == 3406);   // Missionsmodus: Freizeit erlaubt (Nutzer 2026-11-22)
+        { let id = ti.id; let frei = crate::cpp::modus::vh(z).kolonieAusbau && (id == 3306 || id == 3406);   // Missionsmodus: Freizeit erlaubt (Nutzer 2026-11-22)
           if !frei && (id == 3301 || id == 3302 || id == 3306 || id == 3406) { continue; } } // Moraltest: kostet Moral
         if ti.lab != lab { continue; }
         let mut laeuft = false;

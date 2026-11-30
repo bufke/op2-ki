@@ -18,6 +18,8 @@ pub use kamera::*;
 mod fuehrung;
 mod zermuerben;
 mod marsch;
+mod pluendern;
+pub use pluendern::pluendern;
 
 const GRUPPE_MAX: i32 = 32; // FREMD aus Zeile 3934
 const SCAN_TAKT: i32 = 200; // FREMD aus Zeile 979
@@ -85,13 +87,15 @@ pub fn wachen(welt: &mut dyn Welt, g: Gruppe, warte: Rect, bewacht: &[Rect], n: 
     for i in 0..n as usize { let r = bewacht[i]; welt.AddGuardedRect(g, r); }
 }
 
+/// Rahmen der Kampffuehrung: einmal je SCAN_TAKT, Bedrohung merken, Takt der Stufe, Selbstheilung nach Absturz.
+/// Some(Tick) = jetzt fuehren (kampfEnde danach aufrufen), None = nicht in diesem Durchgang.
 /// C++: void kampfFuehrung(Zustand& z, const Lage& l)  (op2_ki.hpp:4458)
-pub fn kampfFuehrung(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
+pub fn kampfBeginn(welt: &mut dyn Welt, z: &mut Zustand) -> Option<i32> {
     let t = welt.Tick();
-    if t % SCAN_TAKT >= TAKT { return; }                    // einmal je SCAN_TAKT
+    if t % SCAN_TAKT >= TAKT { return None; }               // einmal je SCAN_TAKT
     super::modus::drohungMerken(z, t);
     // Missionsmodus: leichtere Stufen entscheiden seltener (schwer: jeder Durchgang)
-    if !super::modus::kampfTakt(welt, z, t, SCAN_TAKT) { return; }
+    if !super::modus::kampfTakt(welt, z, t, SCAN_TAKT) { return None; }
     // Selbstheilung: ist der letzte Durchlauf abgestuerzt, alle Gruppen neu anlegen
     if z.kampfLaeuft != 0 {
         z.wacheAn = 0; z.sammelAn = 0; z.angriffAn = 0; z.fabrikAn = 0; z.kampfModus = 0; z.wacheAnzahl = 0;
@@ -99,10 +103,20 @@ pub fn kampfFuehrung(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
         for i in 0..6 { z.aussenAn[i] = 0; }
         melde(welt, z, "diagnose", mapLynx, z.bx, z.by, "Kampffuehrung war abgestuerzt -- alle Kampfgruppen werden neu angelegt");
     }
-    // KampfLaeuft (RAII): 1 beim Eintritt, 0 auf jedem Rueckweg
+    // KampfLaeuft (RAII): 1 beim Eintritt, 0 auf jedem Rueckweg (kampfEnde)
     z.kampfLaeuft = 1;
-    fuehrung::kampfFuehrungInnen(welt, z, l, t);
-    z.kampfLaeuft = 0;
+    Some(t)
+}
+pub fn kampfEnde(z: &mut Zustand) { z.kampfLaeuft = 0; }
+
+pub use fuehrung::{truppenfuehrung, kampfplanung, Truppenlage, Plaetze, Soll, Bestand};
+
+/// Standardablauf: Truppenfuehrung, dann Kampfplanung (die Rolle ruft beides einzeln, rollen.rs)
+pub fn kampfFuehrung(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
+    let Some(t) = kampfBeginn(welt, z) else { return };
+    let mut tl = truppenfuehrung(welt, z, l, t);
+    kampfplanung(welt, z, l, t, &mut tl);
+    kampfEnde(z);
 }
 
 /// Rust (PAR schwachstelle): was der Verlust eines Gebaeudes kostet -- Erz + 2 x Seltenerz; Zentrale und Strukturfabrik

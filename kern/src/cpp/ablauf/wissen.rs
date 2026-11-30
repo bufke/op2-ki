@@ -10,6 +10,14 @@ pub fn wissenPfad(welt: &mut dyn Welt, out: &mut String, n: i32, datei: &str) {
 }
 
 /// Stellschraube nach Namen (fuer parameterLaden und Befehle der Mission, befehl.rs)
+/// Stellschrauben, die es nicht mehr gibt (2026-11-29 aufgeraeumt): fest eingebaut mit dem Wert des Spielstands
+/// (paarung, turmNetz, ... zielTreue, lernen = 0, kampfModell = 1) oder als Versuch verworfen (lkwJeMine, schwachAussen,
+/// parallel als Schalter -- der Befehl parallel=1 bleibt --, bauGleichzeitig) oder ohne Wirkung (versuch, versuchWert);
+/// Stufe 2: nie eingeschaltete Messschalter (moralBau ... panzerModell, truppPlan/-Risiko/-Min/-Abwehr; der Handpfad
+/// von truppAbwehr heisst jetzt aussenWache).
+/// Steht einer in einer Parameterdatei, wird er still angenommen und ignoriert.
+pub const ABGESCHAFFT: [&str; 51] = ["paarung", "turmNetz", "wissArbeit", "forschungVorrang", "fabrikWirtschaft", "seltenNutzen", "fabrikLaeuft", "abwehrRueckkehr", "turmRoehre", "bauReihe", "tempoWert", "panzerKlasse", "vorausBau", "eroeffFolge", "mineSeite", "startBaken", "marschSammeln", "schmelzeEroeff", "medVorrang", "wohnVorrang", "bauAbbruch", "forschKampf", "zielTreue", "lernen", "lkwJeMine", "schwachAussen", "parallel", "bauGleichzeitig", "kampfModell", "versuch", "versuchWert", "moralBau", "platzErreichbar", "bauStau", "schmelzeRisiko", "lkwWechsel", "sparFrist", "startSchmelze", "lueckeKlug", "wissAusbau", "kigaNachLynx", "schmelzeSpaet", "moralStill", "faktorNeu", "truppPlan", "truppRisiko", "truppMin", "truppAbwehr", "panzerModell", "minerVorrang", "engTurmFaktor"];
+
 pub fn feld<'a>(q: &'a mut Parameter, name: &str) -> Option<&'a mut f64> {
     Some(match name {
         "reaktion" => &mut q.reaktion, "horizont" => &mut q.horizont, "ueberlegenheit" => &mut q.ueberlegenheit,
@@ -20,7 +28,7 @@ pub fn feld<'a>(q: &'a mut Parameter, name: &str) -> Option<&'a mut f64> {
         "nahRadius" => &mut q.nahRadius, "heimHalten" => &mut q.heimHalten, "steigerung" => &mut q.steigerung, "vorsorge" => &mut q.vorsorge,
         "seltenGewinn" => &mut q.seltenGewinn, "schmelzenJeMine" => &mut q.schmelzenJeMine, "empSchwelle" => &mut q.empSchwelle,
         "risikoAnteil" => &mut q.risikoAnteil, "angriffMarge" => &mut q.angriffMarge, "rueckzugAb" => &mut q.rueckzugAb,
-        "lernen" => &mut q.lernen,
+        
         "gelaende" => &mut q.gelaende,
         "engMin" => &mut q.engMin,
         "engMax" => &mut q.engMax,
@@ -35,17 +43,16 @@ pub fn feld<'a>(q: &'a mut Parameter, name: &str) -> Option<&'a mut f64> {
         "zbStruktur" => &mut q.zbStruktur,
         "zbFeindAbstand" => &mut q.zbFeindAbstand,
         "engDringlichkeit" => &mut q.engDringlichkeit,
-        "engTurmFaktor" => &mut q.engTurmFaktor,
         "engMauerBreite" => &mut q.engMauerBreite,
         "zbArmee" => &mut q.zbArmee, "zbAnzahl" => &mut q.zbAnzahl, "zbOffen" => &mut q.zbOffen, "zbBedrohung" => &mut q.zbBedrohung, "zbFeind" => &mut q.zbFeind, "zbErz" => &mut q.zbErz, "zbArbeiter" => &mut q.zbArbeiter, "zbUeberschuss" => &mut q.zbUeberschuss,
         "platzFern" => &mut q.platzFern,
         "roehreKachel" => &mut q.roehreKachel,
-        "vorplan" => &mut q.vorplan, "moralStill" => &mut q.moralStill, "wehrlos" => &mut q.wehrlos, "welle" => &mut q.welle, "paarung" => &mut q.paarung, "turmNetz" => &mut q.turmNetz, "turmOhneNetz" => &mut q.turmOhneNetz, "wissArbeit" => &mut q.wissArbeit, "wissAusbau" => &mut q.wissAusbau, "forschungVorrang" => &mut q.forschungVorrang, "fabrikWirtschaft" => &mut q.fabrikWirtschaft, "seltenNutzen" => &mut q.seltenNutzen, "fabrikLaeuft" => &mut q.fabrikLaeuft, "abwehrRueckkehr" => &mut q.abwehrRueckkehr, "lueckeKlug" => &mut q.lueckeKlug, "turmRoehre" => &mut q.turmRoehre, "mauerLinie" => &mut q.mauerLinie, "mauerLaenge" => &mut q.mauerLaenge, "torBreite" => &mut q.torBreite, "torAbstand" => &mut q.torAbstand, "bauReihe" => &mut q.bauReihe, "mauerSchub" => &mut q.mauerSchub, "zugangMauer" => &mut q.zugangMauer, "zmAbstand" => &mut q.zmAbstand, "zmKlein" => &mut q.zmKlein, "zmMax" => &mut q.zmMax, "zmHinter" => &mut q.zmHinter, "zmSchild" => &mut q.zmSchild, "fwAufruest" => &mut q.fwAufruest, "fwFahrt" => &mut q.fwFahrt, "fwWert" => &mut q.fwWert, "fwVorlauf" => &mut q.fwVorlauf, "fwNach" => &mut q.fwNach, "fwBedrohung" => &mut q.fwBedrohung, "fwVorrang" => &mut q.fwVorrang, "eroeffLabor" => &mut q.eroeffLabor, "eroeffAus" => &mut q.eroeffAus, "eroeffBis" => &mut q.eroeffBis, "eroeffWarten" => &mut q.eroeffWarten, "bauGleichzeitig" => &mut q.bauGleichzeitig, "wacheRand" => &mut q.wacheRand, "wacheMax" => &mut q.wacheMax, "forschKampf" => &mut q.forschKampf, "seltenOhne" => &mut q.seltenOhne, "tempoWert" => &mut q.tempoWert, "geleit" => &mut q.geleit, "panzerFrueh" => &mut q.panzerFrueh, "panzerKlasse" => &mut q.panzerKlasse, "panzerModell" => &mut q.panzerModell, "zielTreue" => &mut q.zielTreue, "vorausBau" => &mut q.vorausBau, "schmelzeSpaet" => &mut q.schmelzeSpaet, "schmelzeEroeff" => &mut q.schmelzeEroeff, "marschHeil" => &mut q.marschHeil, "aufmarschFeind" => &mut q.aufmarschFeind, "marschSammeln" => &mut q.marschSammeln, "moralBau" => &mut q.moralBau, "bauStau" => &mut q.bauStau, "platzErreichbar" => &mut q.platzErreichbar, "schmelzeRisiko" => &mut q.schmelzeRisiko, "lkwWechsel" => &mut q.lkwWechsel, "sparFrist" => &mut q.sparFrist, "startBaken" => &mut q.startBaken, "startSchmelze" => &mut q.startSchmelze, "mineSeite" => &mut q.mineSeite, "kigaNachLynx" => &mut q.kigaNachLynx, "eroeffFolge" => &mut q.eroeffFolge, "moralFest" => &mut q.moralFest, "moralHalten" => &mut q.moralHalten, "vorrat" => &mut q.vorrat, "lkwJeMine" => &mut q.lkwJeMine, "minerVorrang" => &mut q.minerVorrang, "missionsModus" => &mut q.missionsModus, "stufe" => &mut q.stufe, "rolle" => &mut q.rolle, "eigeneAngriffe" => &mut q.eigeneAngriffe, "schonfrist" => &mut q.schonfrist, "ueberlegMin" => &mut q.ueberlegMin, "testAngriff" => &mut q.testAngriff, "testStaerke" => &mut q.testStaerke, "testPosten" => &mut q.testPosten, "testPostenX" => &mut q.testPostenX, "testPostenY" => &mut q.testPostenY, "testPostenGroesse" => &mut q.testPostenGroesse, "testBakeX" => &mut q.testBakeX, "testBakeY" => &mut q.testBakeY, "minenUmkreis" => &mut q.minenUmkreis, "minenJeSorte" => &mut q.minenJeSorte, "wacheVorBasis" => &mut q.wacheVorBasis, "wachePatrouille" => &mut q.wachePatrouille, "wachePatrouilleTakt" => &mut q.wachePatrouilleTakt, "bezirke" => &mut q.bezirke, "gebietAuto" => &mut q.gebietAuto, "kernLuft" => &mut q.kernLuft, "roehrenVorrang" => &mut q.roehrenVorrang, "roehreAnNetz" => &mut q.roehreAnNetz, "kigaBremse" => &mut q.kigaBremse, "kigaAus" => &mut q.kigaAus, "kigaAn" => &mut q.kigaAn, "missionZiel" => &mut q.missionZiel, "raumhafen" => &mut q.raumhafen, "spinnen" => &mut q.spinnen, "aufstieg" => &mut q.aufstieg, "mhd" => &mut q.mhd, "solar" => &mut q.solar, "zbWache" => &mut q.zbWache, "zbWacheDruck" => &mut q.zbWacheDruck, "zbVorrang" => &mut q.zbVorrang, "marschEtappe" => &mut q.marschEtappe, "marschRadius" => &mut q.marschRadius, "marschAnteil" => &mut q.marschAnteil, "sparBedrohung" => &mut q.sparBedrohung, "medVorrang" => &mut q.medVorrang, "bauAbbruch" => &mut q.bauAbbruch, "wohnVorrang" => &mut q.wohnVorrang, "faktorNeu" => &mut q.faktorNeu, "laserTuerme" => &mut q.laserTuerme, "laserTurmAnteil" => &mut q.laserTurmAnteil, "laserKeinAngriff" => &mut q.laserKeinAngriff, "panzerBis" => &mut q.panzerBis, "geleitRadius" => &mut q.geleitRadius, "geleitMax" => &mut q.geleitMax, "geleitUeber" => &mut q.geleitUeber, "fabrikErz" => &mut q.fabrikErz, "fabrikAuslastung" => &mut q.fabrikAuslastung, "schwachstelle" => &mut q.schwachstelle, "schwachAussen" => &mut q.schwachAussen, "zugang" => &mut q.zugang, "zugangGruppen" => &mut q.zugangGruppen, "truppPlan" => &mut q.truppPlan, "truppRisiko" => &mut q.truppRisiko, "truppMin" => &mut q.truppMin, "truppAbwehr" => &mut q.truppAbwehr, "versuch" => &mut q.versuch, "versuchWert" => &mut q.versuchWert, "wertungTick" => &mut q.wertungTick, "missionen" => &mut q.missionen, "missionHorizont" => &mut q.missionHorizont, "missionMax" => &mut q.missionMax, "missionRueck" => &mut q.missionRueck, "missionUeberleg" => &mut q.missionUeberleg, "missionSieg" => &mut q.missionSieg, "missionLernen" => &mut q.missionLernen, "missionKorrUeberfall" => &mut q.missionKorrUeberfall, "missionKorrHalten" => &mut q.missionKorrHalten, "missionKorrEntscheidung" => &mut q.missionKorrEntscheidung, "missionKorrAbwehr" => &mut q.missionKorrAbwehr, "parallel" => &mut q.parallel, "parallelUmweg" => &mut q.parallelUmweg, "parallelAbstand" => &mut q.parallelAbstand, "parallelTiefe" => &mut q.parallelTiefe, "moralWert" => &mut q.moralWert, "erzAusbau" => &mut q.erzAusbau,
+        "vorplan" => &mut q.vorplan, "wehrlos" => &mut q.wehrlos, "welle" => &mut q.welle, "turmOhneNetz" => &mut q.turmOhneNetz, "mauerLinie" => &mut q.mauerLinie, "mauerLaenge" => &mut q.mauerLaenge, "torBreite" => &mut q.torBreite, "torAbstand" => &mut q.torAbstand, "mauerSchub" => &mut q.mauerSchub, "zugangMauer" => &mut q.zugangMauer, "zmAbstand" => &mut q.zmAbstand, "zmKlein" => &mut q.zmKlein, "zmMax" => &mut q.zmMax, "zmHinter" => &mut q.zmHinter, "zmSchild" => &mut q.zmSchild, "fwAufruest" => &mut q.fwAufruest, "fwFahrt" => &mut q.fwFahrt, "fwWert" => &mut q.fwWert, "fwVorlauf" => &mut q.fwVorlauf, "fwNach" => &mut q.fwNach, "fwBedrohung" => &mut q.fwBedrohung, "fwVorrang" => &mut q.fwVorrang, "eroeffLabor" => &mut q.eroeffLabor, "eroeffAus" => &mut q.eroeffAus, "eroeffBis" => &mut q.eroeffBis, "eroeffWarten" => &mut q.eroeffWarten, "wacheRand" => &mut q.wacheRand, "wacheMax" => &mut q.wacheMax, "seltenOhne" => &mut q.seltenOhne, "geleit" => &mut q.geleit, "panzerFrueh" => &mut q.panzerFrueh, "marschHeil" => &mut q.marschHeil, "aufmarschFeind" => &mut q.aufmarschFeind, "moralFest" => &mut q.moralFest, "moralHalten" => &mut q.moralHalten, "vorrat" => &mut q.vorrat, "missionsModus" => &mut q.missionsModus, "stufe" => &mut q.stufe, "rolle" => &mut q.rolle, "eigeneAngriffe" => &mut q.eigeneAngriffe, "schonfrist" => &mut q.schonfrist, "ueberlegMin" => &mut q.ueberlegMin, "testAngriff" => &mut q.testAngriff, "testStaerke" => &mut q.testStaerke, "testPosten" => &mut q.testPosten, "testPostenX" => &mut q.testPostenX, "testPostenY" => &mut q.testPostenY, "testPostenGroesse" => &mut q.testPostenGroesse, "testBakeX" => &mut q.testBakeX, "testBakeY" => &mut q.testBakeY, "minenUmkreis" => &mut q.minenUmkreis, "minenJeSorte" => &mut q.minenJeSorte, "wacheVorBasis" => &mut q.wacheVorBasis, "wachePatrouille" => &mut q.wachePatrouille, "wachePatrouilleTakt" => &mut q.wachePatrouilleTakt, "bezirke" => &mut q.bezirke, "gebietAuto" => &mut q.gebietAuto, "kernLuft" => &mut q.kernLuft, "roehrenVorrang" => &mut q.roehrenVorrang, "roehreAnNetz" => &mut q.roehreAnNetz, "kigaBremse" => &mut q.kigaBremse, "kigaAus" => &mut q.kigaAus, "kigaAn" => &mut q.kigaAn, "missionZiel" => &mut q.missionZiel, "raumhafen" => &mut q.raumhafen, "spinnen" => &mut q.spinnen, "aufstieg" => &mut q.aufstieg, "mhd" => &mut q.mhd, "solar" => &mut q.solar, "zbWache" => &mut q.zbWache, "zbWacheDruck" => &mut q.zbWacheDruck, "zbVorrang" => &mut q.zbVorrang, "marschEtappe" => &mut q.marschEtappe, "marschRadius" => &mut q.marschRadius, "marschAnteil" => &mut q.marschAnteil, "sparBedrohung" => &mut q.sparBedrohung, "laserTuerme" => &mut q.laserTuerme, "laserTurmAnteil" => &mut q.laserTurmAnteil, "laserKeinAngriff" => &mut q.laserKeinAngriff, "panzerBis" => &mut q.panzerBis, "geleitRadius" => &mut q.geleitRadius, "geleitMax" => &mut q.geleitMax, "geleitUeber" => &mut q.geleitUeber, "fabrikErz" => &mut q.fabrikErz, "fabrikAuslastung" => &mut q.fabrikAuslastung, "schwachstelle" => &mut q.schwachstelle, "zugang" => &mut q.zugang, "zugangGruppen" => &mut q.zugangGruppen, "aussenWache" => &mut q.aussenWache, "wertungTick" => &mut q.wertungTick, "missionen" => &mut q.missionen, "missionHorizont" => &mut q.missionHorizont, "missionMax" => &mut q.missionMax, "missionRueck" => &mut q.missionRueck, "missionUeberleg" => &mut q.missionUeberleg, "missionSieg" => &mut q.missionSieg, "missionLernen" => &mut q.missionLernen, "missionKorrUeberfall" => &mut q.missionKorrUeberfall, "missionKorrHalten" => &mut q.missionKorrHalten, "missionKorrEntscheidung" => &mut q.missionKorrEntscheidung, "missionKorrAbwehr" => &mut q.missionKorrAbwehr, "parallelUmweg" => &mut q.parallelUmweg, "parallelAbstand" => &mut q.parallelAbstand, "parallelTiefe" => &mut q.parallelTiefe, "moralWert" => &mut q.moralWert, "erzAusbau" => &mut q.erzAusbau,
         "turmVorne" => &mut q.turmVorne, "turmAbstand" => &mut q.turmAbstand, "turmFront" => &mut q.turmFront, "turmUeberMauer" => &mut q.turmUeberMauer,
         "gefecht" => &mut q.gefecht, "gefechtRadius" => &mut q.gefechtRadius, "gefechtSpiel" => &mut q.gefechtSpiel, "schaumAnteil" => &mut q.schaumAnteil, "gefechtStellung" => &mut q.gefechtStellung, "gefechtSperre" => &mut q.gefechtSperre, "gefechtAbstand" => &mut q.gefechtAbstand, "gefechtAbstandSperre" => &mut q.gefechtAbstandSperre,
         "gefechtReichweitePlus" => &mut q.gefechtReichweitePlus, "gefechtBedrohungWert" => &mut q.gefechtBedrohungWert, "gefechtTurmGewicht" => &mut q.gefechtTurmGewicht, "gefechtAusweich" => &mut q.gefechtAusweich, "gefechtBesser" => &mut q.gefechtBesser, "gefechtRueckzugSchaden" => &mut q.gefechtRueckzugSchaden, "gefechtZielStrafe" => &mut q.gefechtZielStrafe, "gefechtStuetzeStrafe" => &mut q.gefechtStuetzeStrafe, "gefechtWeg" => &mut q.gefechtWeg, "vorplanWachstum" => &mut q.vorplanWachstum,
         "vorplanRadius" => &mut q.vorplanRadius, "vorplanDicht" => &mut q.vorplanDicht,
-        "kampfModell" => &mut q.kampfModell,
+        
         "sonde" => &mut q.sonde,
 
         _ => return None,
@@ -108,6 +115,7 @@ pub fn parameterLaden(welt: &mut dyn Welt, z: &mut Zustand) {
         }
         let mut bekannt = false;
         if let Some(fe) = feld(&mut q, name) { *fe = w; bekannt = true; n += 1; }
+        else if ABGESCHAFFT.contains(&name) { bekannt = true; n += 1; }   // fest eingebaut oder verworfen: Wert ohne Wirkung
         speichern(&q);
         if !bekannt { melde(welt, z, "info", mapNone, z.bx, z.by, &format!("Parameter unbekannt: {}", name)); }
     }
@@ -125,7 +133,7 @@ pub fn parameterLaden(welt: &mut dyn Welt, z: &mut Zustand) {
     grenze(&mut q.turmVorne, 1.0, 20.0); grenze(&mut q.turmAbstand, 1.0, 5.0); grenze(&mut q.turmFront, 1.0, 10.0); grenze(&mut q.turmUeberMauer, 0.5, 3.0);
     speichern(&q);
     melde(welt, z, "lernen", mapNone, z.bx, z.by, &format!("{} Parameter aus {} geladen (reaktion {:.0}, ueberlegenheit {:.2}, reserveStart {:.2}, lernen {:.0})",
-        n, datei, q.reaktion, q.ueberlegenheit, q.reserveStart, q.lernen));
+        n, datei, q.reaktion, q.ueberlegenheit, q.reserveStart, 0.0));
 }
 
 /// C++: void ergebnisSchreiben(Zustand& z)  (op2_ki.hpp:6825)
@@ -234,90 +242,4 @@ pub fn verlusteZaehlen(welt: &mut dyn Welt, ids: &mut [i32], werte: &mut [i32], 
         }
     }
     ids[..n].copy_from_slice(&neuId[..n]); werte[..n].copy_from_slice(&neuWert[..n]); pos[..n].copy_from_slice(&neuPos[..n]); *anz = n as i32;
-}
-
-/// C++: void wissenLaden(Zustand& z)  (op2_ki.hpp:6933)
-pub fn wissenLaden(welt: &mut dyn Welt, z: &mut Zustand) {
-    let datei = format!("KI-Wissen-P{}.txt", z.spieler);
-    let mut pfad = String::new();
-    wissenPfad(welt, &mut pfad, 600, &datei);
-    let f = welt.dateiLesen(&pfad);
-    let mut laeufe = 0;
-    let mut beste = -(1 << 30);
-    let mut besterLauf = 0;
-    if let Some(text) = f {
-        let q = PAR(z.spieler);
-        for zeile in fgets_zeilen(&text, 400) {
-            // Reserve aus frueheren Laeufen: um 20 % Richtung Ausgangswert zurueckbilden, hoechstens reserveMax
-            if let Some(d) = scan_f64(&zeile, "reserve=").filter(|d| *d >= 1.0 && *d <= 4.0) {
-                z.reserve = q.reserveStart + (d - q.reserveStart) * 0.8;
-                if z.reserve > q.reserveMax { z.reserve = q.reserveMax; }
-            }
-            else if let Some(d) = scan_f64(&zeile, "erzJeRoute=").filter(|d| *d > 0.0) { z.erzJeRouteGelernt = d; }
-            else if let Some(d) = scan_f64(&zeile, "turmAnteil=").filter(|d| *d >= 0.0 && *d <= 1.0) { z.turmAnteil = d; }
-            else if let Some(i) = scan_i32(&zeile, "zermuerbAbstand=").filter(|i| *i >= 4000 && *i <= 30000) { z.zermuerbAbstand = i; }
-            else if let Some(d) = scan_f64(&zeile, "quoteZiel=") { z.angriffQuote[1] = d; }
-            else if let Some(d) = scan_f64(&zeile, "quoteZermuerben=") { z.angriffQuote[2] = d; }
-            else if let Some(d) = scan_f64(&zeile, "quoteBasis=") { z.angriffQuote[0] = d; }
-            else if let Some(i) = scan_i32(&zeile, "laeufe=") { laeufe = i; }
-            else if zeile.starts_with("lauf=") {
-                let nr = scan_i32(&zeile[5..], "").unwrap_or(0);
-                if let Some(pp) = zeile.find("punkte=") {
-                    if let Some(pk) = scan_i32(&zeile[pp + 7..], "") {
-                        if pk > beste { beste = pk; besterLauf = nr; }
-                    }
-                }
-            }
-        }
-    }
-    z.laufNr = laeufe + 1;
-    if laeufe != 0 {
-        melde(welt, z, "lernen", mapNone, z.bx, z.by, &format!("Wissen geladen: {} Laeufe bisher, bester Lauf {} mit {} Punkten -- Reserve {:.2}, Erz je Route {:.0}",
-            laeufe, besterLauf, beste, z.reserve, z.erzJeRouteGelernt));
-    } else {
-        melde(welt, z, "lernen", mapNone, z.bx, z.by, &format!("Noch kein Wissen ({}) -- Reserve {:.2}", pfad, z.reserve));
-    }
-}
-
-/// C++: void wissenSpeichern(Zustand& z)  (op2_ki.hpp:6972)
-pub fn wissenSpeichern(welt: &mut dyn Welt, z: &mut Zustand) {
-    if PAR(z.spieler).lernen == 0.0 { ergebnisSchreiben(welt, z); return; }
-    let datei = format!("KI-Wissen-P{}.txt", z.spieler);
-    let mut pfad = String::new();
-    wissenPfad(welt, &mut pfad, 600, &datei);
-    // Alte Laufzeilen behalten (ohne diesen Lauf), hoechstens 19
-    let mut alt: Vec<String> = Vec::new();
-    if let Some(text) = welt.dateiLesen(&pfad) {
-        for zeile in fgets_zeilen(&text, 400) {
-            if !zeile.starts_with("lauf=") { continue; }
-            let nr = scan_i32(&zeile[5..], "").unwrap_or(0);
-            if nr == z.laufNr { continue; }
-            if alt.len() == 19 { alt.remove(0); }
-            // snprintf(alt[na++], 400, "%s", zeile): hoechstens 399 Bytes
-            let mut s = zeile.clone();
-            if s.len() > 399 { let mut e = 399; while !s.is_char_boundary(e) { e -= 1; } s.truncate(e); }
-            alt.push(s);
-        }
-    }
-    let mut f = String::new();
-    f.push_str("# KI-Wissen der Aufbau-KI (op2_ki.hpp) -- wird automatisch geschrieben\n");
-    f.push_str(&format!("laeufe={}\nreserve={:.3}\nturmAnteil={:.3}\n", z.laufNr, z.reserve, z.turmAnteil));
-    f.push_str(&format!("zermuerbAbstand={}\nquoteBasis={:.3}\nquoteZiel={:.3}\nquoteZermuerben={:.3}\n", z.zermuerbAbstand,
-        z.angriffQuote[0], z.angriffQuote[1], z.angriffQuote[2]));
-    // Erzertrag je Route: gelernter Wert, gleitend mit diesem Lauf
-    let re = erzRouten(welt, z);
-    if re > 0 && z.zuflussErz / re as f64 > 0.0 {
-        let jetzt = z.zuflussErz / re as f64;
-        z.erzJeRouteGelernt = if z.erzJeRouteGelernt > 0.0 { z.erzJeRouteGelernt * 0.8 + jetzt * 0.2 } else { jetzt };
-    }
-    if z.erzJeRouteGelernt > 0.0 { f.push_str(&format!("erzJeRoute={:.1}\n", z.erzJeRouteGelernt)); }
-    for a in alt.iter() { f.push_str(a); }
-    let t = welt.Tick();
-    let kl = if l_kolonieLebt(welt, z) { 1 } else { 0 };
-    let lp = laufPunkte(welt, z);
-    f.push_str(&format!("lauf={} tick={} zielArt={} ziel={} gefechte={} ueberstanden={} zerstoert={} verloren={} maxBew={} moral={} feindbasis={} kolonie={} reserve={:.2} punkte={}\n",
-        z.laufNr, if t < wertungTick(z.spieler) { t } else { wertungTick(z.spieler) }, z.ziel, z.zielErreicht, z.anzWellen, z.ueberstanden,
-        z.zerstoertWert, z.verlorenWert, z.maxBew,
-        if z.moralN != 0 { (z.moralSumme / z.moralN as f64) as i32 } else { 0 }, z.feindVernichtet, kl, z.reserve, lp));
-    welt.dateiSchreiben(&pfad, &f);
 }

@@ -27,7 +27,11 @@ pub mod truppplan;
 pub mod routen;
 pub mod missionen;
 pub mod modus;
+pub mod rollen;
+pub mod anmeldung;
+pub mod basiswelt;
 pub mod befehl;
+pub mod daten;
 pub mod ablauf;
 
 // Alle Module sehen einander (wie ein C++-Namensraum).

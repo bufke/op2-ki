@@ -31,7 +31,7 @@ pub fn sdkWert(welt: &mut dyn Welt, traeger: i32, waffe: i32) -> i32 {
 /// Rust (kampfModell): Wert einer Einheit fuer die Forschungsbewertung -- neu aus dem Arena-8-Modell (gegenwert mit den
 /// SDK-Werten des Spielers, also mit Erforschtem), sonst die alte Punkttabelle.
 pub fn einheitWertF(welt: &mut dyn Welt, z: &Zustand, traeger: i32, waffe: i32) -> f64 {
-    if !kampfModellNeu() || traeger == 0 { return sdkWert(welt, traeger, waffe) as f64; }
+    if traeger == 0 { return sdkWert(welt, traeger, waffe) as f64; }
     if traeger == mapSpider { return 1.0; }
     let w = if waffe == mapNone || waffe <= 0 { if traeger == mapScorpion { mapEnergyCannon } else { mapLaser } } else { waffe };
     gegenwert(welt, z.spieler, traeger, w, 1.0) * super::paarung::paarFaktor(welt, z, traeger, w)   // Rust (PAR paarung)
@@ -119,13 +119,13 @@ pub fn kampfNutzen(welt: &mut dyn Welt, z: &Zustand, t: &tb::Tech, tr: &[Trupp],
             if w.eig == tb::E_MOVE_SPEED {
                 // PAR tempoWert: schnellere Kampffahrzeuge (kleinerer Wert = schneller, z.B. Lynx 3 -> 2 = +50 %)
                 let alt = grundTempo(tr[k].traeger);
-                if w.typ == tr[k].traeger && PAR(z.spieler).tempoWert > 0.0 && w.wert > 0 && alt > w.wert {
-                    g += tr[k].anzahl as f64 * einheitWertF(welt, z, tr[k].traeger, tr[k].waffe) * PAR(z.spieler).tempoWert * (alt as f64 / w.wert as f64 - 1.0);
+                if w.typ == tr[k].traeger && w.wert > 0 && alt > w.wert {
+                    g += tr[k].anzahl as f64 * einheitWertF(welt, z, tr[k].traeger, tr[k].waffe) * (alt as f64 / w.wert as f64 - 1.0);   // tempoWert fest 1
                 }
                 continue;
             }
             let vor = werteJetzt(welt, z, tr[k].traeger, tr[k].waffe);
-            if w.typ == tr[k].traeger && w.eig == tb::E_ARMOR && PAR(z.spieler).panzerKlasse >= 0.5 {
+            if w.typ == tr[k].traeger && w.eig == tb::E_ARMOR {
                 // PAR panzerKlasse: die Forschung setzt die Panzerklasse (0..5), die Welt meldet den Panzerwert (256..40) --
                 // der alte Vergleich (2 gegen 180) hielt jede Panzerung fuer wertlos. Nutzen = laengeres Ueberleben gegen die
                 // Waffen der Feinde (Schaden je Treffer = Panzerwert * Erschuetterung / 256 + Durchschlag), Kraft ~ Wurzel.
@@ -169,14 +169,14 @@ pub fn kampfNutzen(welt: &mut dyn Welt, z: &Zustand, t: &tb::Tech, tr: &[Trupp],
     for k in 0..nt_u { if tr[k].traeger == mapGuardPost { wt += tr[k].anzahl; } else { fz += tr[k].anzahl; } }
     for i in 0..t.nf {
         let u = tb::FREI[(t.f0 + i) as usize];
-        if u == mapStickyfoam && kampfModellNeu() && PAR(z.spieler).schaumAnteil > 0.0 {
+        if u == mapStickyfoam && PAR(z.spieler).schaumAnteil > 0.0 {
             // Rust: Stickyfoam haelt Nachruecker fest (Gefechtsfuehrung); Nutzen = Wert des Truppenanteils, den er besetzt
             // (Stellschraube schaumAnteil -- im Duell zu messen, Arena 8 hatte ihn ohne gezielte Fuehrung)
             for k in 0..nt_u {
                 if tr[k].traeger == mapGuardPost { continue; }
                 g += tr[k].anzahl as f64 * einheitWertF(welt, z, tr[k].traeger, tr[k].waffe) * PAR(z.spieler).schaumAnteil;
             }
-        } else if u == mapEMP && kampfModellNeu() {
+        } else if u == mapEMP {
             // Rust (kampfModell): EMP toetet nicht, es verstaerkt die Truppe -- Nutzen = Gewinn der besten Beimischung.
             for k in 0..nt_u {
                 if tr[k].traeger == mapGuardPost { continue; }
@@ -277,7 +277,7 @@ pub fn kolonieNutzen(welt: &mut dyn Welt, z: &Zustand, l: &Lage, t: &tb::Tech) -
         }
     }
     // Neues Modell: Warntechs heben Summe und Teiler der Engine-Moral um je 2 -- Gewinn aus dem Moralmodell
-    if kampfModellNeu() && WARNTECHS.contains(&t.id) {
+    if WARNTECHS.contains(&t.id) {
         let (ms, mt) = moralSummeTeiler(welt, z, l);
         let fak = if welt.IsEden(z.spieler) { 0.92 } else { 1.0 };   // morale.txt DIFF_MED / DIFF_MED_PLY
         let vorher = (100.0 * ms as f64 / mt as f64 * fak).clamp(0.0, 99.0);   // die Engine haelt die Moral in 0..99
@@ -356,7 +356,7 @@ pub fn bereichZiele(welt: &mut dyn Welt, z: &Zustand, l: &Lage, bereich: i32, ou
             if braucht && rest { v += bereichNutzen(welt, z, l, bereich, f, &tr, nt); }
         }
         // Forschung fuer Forschung (Spieler): 30 % des Nutzens der Techniken, die diese direkt voraussetzen.
-        let vb = PAR(z.spieler).vorausBau;
+        let vb = 1.0;   // vorausBau fest
         let mut folge = 0.0f64;
         for j in 0..tb::ANZ_TECH as usize {
             let f = &tb::TECH[j];
@@ -381,7 +381,7 @@ pub fn bereichZiele(welt: &mut dyn Welt, z: &Zustand, l: &Lage, bereich: i32, ou
         if seltenFehlt { v *= PAR(z.spieler).seltenOhne; }
         v += folge * techFaktor(z.spieler, t.id);   // (vorausBau) die Rolle als Voraussetzung ohne Seltenerz-Abschlag
         // PAR zielTreue: eine Linie halten -- das zuletzt beste Ziel des Bereichs bleibt vorn, bis ein anderes klar besser ist
-        if PAR(z.spieler).zielTreue > 1.0 && t.id == linieZiel(z.spieler, bereich) { v *= PAR(z.spieler).zielTreue; }
+        if t.id == linieZiel(z.spieler, bereich) { v *= 1.5; }   // zielTreue fest 1,5
         if v <= 0.5 { continue; }
         let k = wegKosten(welt, z, t.id);
         if k <= 0 { continue; }

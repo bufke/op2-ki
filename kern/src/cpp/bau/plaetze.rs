@@ -37,12 +37,10 @@ pub fn schussfeldFrei(welt: &mut dyn Welt, z: &Zustand, hin: &[Rechteck], nh: i3
     // Rust (kampfModell): Laenge = Reichweite der Turmwaffe des Spielers (mit Erforschtem); Waffen, die ueber Mauern und
     // Gebaeude schiessen (Saeure, Thor, EMP, Schaum, ESG, RPG), brauchen keine freie Bahn.
     let mut laenge = SCHUSSFELD;
-    if kampfModellNeu() {
-        let w = eigeneWaffe(welt, z);
-        if matches!(w, mapAcidCloud | mapThorsHammer | mapEMP | mapStickyfoam | mapESG | mapRPG) { return true; }
-        let r = welt.GetWeaponRange(w, z.spieler);
-        if r > 0 { laenge = r; }
-    }
+    let w = eigeneWaffe(welt, z);
+    if matches!(w, mapAcidCloud | mapThorsHammer | mapEMP | mapStickyfoam | mapESG | mapRPG) { return true; }
+    let r = welt.GetWeaponRange(w, z.spieler);
+    if r > 0 { laenge = r; }
     for d in 1..=laenge {
         let fx = (x as f64 + ux * d as f64 + 0.5) as i32;
         let fy = (y as f64 + uy * d as f64 + 0.5) as i32;
@@ -300,7 +298,7 @@ pub fn bauAufzeichnen(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, warum: &st
     let waffe = if typ == mapGuardPost { eigeneWaffe(welt, z) } else { mapNone };
     welt.RecordBuilding(super::super::zweitbasis::gruppeAm(z, px0, py0), ort, typ, waffe);
     // Missionsmodus: keine Mauerstuecke an jedem Turm, die Mauern stehen an den Zugaengen aus dem Gelaende (mauer.rs)
-    if typ == mapGuardPost && !super::super::mauer::istZugangTurm(z, px0, py0) && !super::super::modus::mission(z) { mauerNeben(welt, z, px0, py0); }
+    if typ == mapGuardPost && !super::super::mauer::istZugangTurm(z, px0, py0) && !super::super::modus::vh(z).mauernAnZugaengen { mauerNeben(welt, z, px0, py0); }
     if z.feindGemeldet != 0 && (typ == mapTokamak || typ == mapCommonOreSmelter || typ == mapCommandCenter || typ == mapVehicleFactory) {
         let gg = grundflaeche(welt, typ);
         mauerVor(welt, z, px0, py0, gg.w, gg.h);

@@ -4,8 +4,10 @@ use super::welt::{Gruppe, Id, Loc};
 
 mod parameter;
 mod spieler;
+mod basis;
 pub use parameter::*;
 pub use spieler::*;
+pub use basis::*;
 
 pub const TAKT: i32 = 20;
 pub const SPUR_TAKT: i32 = 200;
