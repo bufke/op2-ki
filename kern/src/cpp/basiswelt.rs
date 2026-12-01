@@ -9,11 +9,10 @@ use super::*;
 /// Welche Einheiten eine Basis sieht
 #[derive(Clone, Copy, Debug)]
 pub enum Sicht {
-    /// alle (Schritt 6.2: so wie bisher)
+    /// alle (nur eine Basis, oder `ohneSicht`)
     Alles,
-    /// nur die Einheiten der Basis k nach der Zuordnung (zweitbasis::Zuordnung); andere Spieler unveraendert.
-    /// Schritt 6.3: vorhanden, noch nicht eingeschaltet -- die Bereiche der Startbasis fuehren die Erzrouten, Reparatur und
-    /// Bauplaetze der Zweitbasen noch mit; scharf erst, wenn jede Basis ihre Bereiche selbst laeuft (6.4).
+    /// nur die Einheiten der Basis k nach der Zuordnung (zweitbasis::Zuordnung, `basisVon`); andere Spieler unveraendert.
+    /// Schritt 6.3/6.4: eingeschaltet, sobald der Spieler mehr als eine Basis hat -- jede Basis fuehrt ihre Bereiche selbst.
     Basis(usize, super::zweitbasis::Zuordnung),
 }
 
@@ -26,6 +25,7 @@ impl<'a> BasisWelt<'a> {
     pub fn neu(innen: &'a mut dyn Welt, art: Sicht) -> Self { BasisWelt { innen, art } }
     /// Einheiten des Spielers `p`, die die Basis sieht
     fn sicht(&self, p: i32, v: Vec<Id>) -> Vec<Id> {
+        if OHNE_SICHT.with(|o| o.get()) { return v; }
         match self.art {
             Sicht::Alles => v,
             Sicht::Basis(k, a) => if p != a.spieler { v } else { v.into_iter().filter(|&u| a.basisVon(&*self.innen, u) == k).collect() },
@@ -33,10 +33,25 @@ impl<'a> BasisWelt<'a> {
     }
 }
 
-/// Wie zustand::fuerJedeBasis; dazu sieht jede Basis die Welt durch ihre BasisWelt
+thread_local! { static OHNE_SICHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+pub fn zuruecksetzen_sicht() { OHNE_SICHT.with(|o| o.set(false)); }
+
+/// `f` sieht alle Einheiten des Spielers, auch in einer BasisWelt: fuer das, was ueber die Basen hinweg gilt (Hindernisse
+/// beim Bauplatz, Mauern an den Zugaengen aller Basen, Spinnen je Basis verteilen)
+pub fn ohneSicht<R>(f: impl FnOnce() -> R) -> R {
+    let vorher = OHNE_SICHT.with(|o| o.replace(true));
+    let r = f();
+    OHNE_SICHT.with(|o| o.set(vorher));
+    r
+}
+
+/// Wie zustand::fuerJedeBasis; dazu sieht jede Basis die Welt durch ihre BasisWelt: mit nur einer Basis alles, sonst ihre
+/// Einheiten nach der Zuordnung (Momentaufnahme vor der Schleife)
 pub fn fuerJedeBasisIn(welt: &mut dyn Welt, z: &mut Zustand, mut f: impl FnMut(&mut dyn Welt, &mut Zustand, usize)) {
+    let zuordnung = if anzahlBasen(z) > 1 { Some(super::zweitbasis::Zuordnung::von(z).mitLkw(&*welt, z)) } else { None };
     fuerJedeBasis(z, |z, k| {
-        let mut bw = BasisWelt::neu(&mut *welt, Sicht::Alles);
+        let art = match zuordnung { Some(a) => Sicht::Basis(k, a), None => Sicht::Alles };
+        let mut bw = BasisWelt::neu(&mut *welt, art);
         f(&mut bw, z, k);
     });
 }

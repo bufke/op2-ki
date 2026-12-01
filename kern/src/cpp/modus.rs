@@ -18,9 +18,11 @@ pub const ROLLE_KOLONIE: i32 = 3;
 #[derive(Clone, Copy, Default)]
 pub struct Auftrag { pub ort: Option<(i32, i32)>, pub staerke: f64, pub seit: i32 }
 
-/// Aussenposten-Auftrag der Mission: Ort, Groesse (1 Mine, 2 gesichert, 3 Basis), Baken (leer = die im Umkreis von 8 Kacheln)
+/// Aussenposten-Auftrag der Mission: Ort, Groesse (1 Mine, 2 gesichert, 3 Basis, 4 unabhaengige Basis), Baken (leer = die im
+/// Umkreis von 8 Kacheln), Zweck (Befehl basis=, op2-ki#7 Stufe 4; None = die KI entscheidet), Auftragsnummer N (1, 2, ...
+/// in der Reihenfolge der Auftraege, fuer status 200+N)
 #[derive(Clone, Debug, Default)]
-pub struct Posten { pub x: i32, pub y: i32, pub groesse: i32, pub baken: Vec<(i32, i32)> }
+pub struct Posten { pub x: i32, pub y: i32, pub groesse: i32, pub baken: Vec<(i32, i32)>, pub zweck: Option<usize>, pub auftrag: i32 }
 
 /// Befehle der Mission (None = nicht gesetzt, dann gilt der Parameter)
 #[derive(Clone, Copy, Default)]
@@ -67,6 +69,8 @@ thread_local! {
     /// noch nicht begonnene Aussenposten-Auftraege
     static POSTEN: RefCell<[Vec<Posten>; 8]> = RefCell::new(Default::default());
     static TEST_POSTEN: RefCell<[bool; 8]> = RefCell::new(Default::default());
+    /// befohlene Basen (op2-ki#7 Stufe 4): Zahl der bisherigen Auftraege und die verworfenen (kein Platz frei)
+    static AUFTRAEGE: RefCell<[(i32, Vec<i32>); 8]> = RefCell::new(Default::default());
     /// letzter Tick, an dem Feinde die Kolonie bedrohten (Gegenstoss der Rolle defensiv)
     static DROHUNG: RefCell<[(i32, i32); 8]> = RefCell::new(Default::default());   // (Tick, Hoechstwert) der letzten Bedrohung
     /// Welle (Tick), fuer die der Gegenstoss schon lief
@@ -77,6 +81,18 @@ thread_local! {
 
 fn sp(z: &Zustand) -> usize { (z.spieler & 7) as usize }
 
+/// Neue Partie im selben Thread: alle Spieler (globale::zuruecksetzen)
+pub fn zuruecksetzen_modus() {
+    KIGA.with(|k| *k.borrow_mut() = Default::default());
+    VERHALTEN.with(|v| *v.borrow_mut() = Default::default());
+    BEFEHL.with(|b| *b.borrow_mut() = Default::default()); BASIS.with(|b| *b.borrow_mut() = Default::default());
+    AUFTRAG.with(|a| *a.borrow_mut() = Default::default()); TEST_GESETZT.with(|g| *g.borrow_mut() = Default::default());
+    NOETIG.with(|n| *n.borrow_mut() = Default::default());
+    POSTEN.with(|p| *p.borrow_mut() = Default::default()); TEST_POSTEN.with(|g| *g.borrow_mut() = Default::default());
+    AUFTRAEGE.with(|a| *a.borrow_mut() = Default::default());
+    DROHUNG.with(|d| *d.borrow_mut() = Default::default()); GENUTZT.with(|g| *g.borrow_mut() = Default::default());
+}
+
 /// Neues Spiel: Befehle vergessen
 pub fn zuruecksetzen(z: &Zustand) {
     KIGA.with(|k| k.borrow_mut()[sp(z)] = None);
@@ -84,6 +100,7 @@ pub fn zuruecksetzen(z: &Zustand) {
     BEFEHL.with(|b| b.borrow_mut()[sp(z)] = Befehle::default()); BASIS.with(|b| b.borrow_mut()[sp(z)] = None);
     AUFTRAG.with(|a| a.borrow_mut()[sp(z)] = None); TEST_GESETZT.with(|g| g.borrow_mut()[sp(z)] = false);
     POSTEN.with(|p| p.borrow_mut()[sp(z)].clear()); TEST_POSTEN.with(|g| g.borrow_mut()[sp(z)] = false);
+    AUFTRAEGE.with(|a| a.borrow_mut()[sp(z)] = Default::default());
 }
 
 /// Trigger der Mission: Angriff mit dieser Staerke (Faktor auf die verlangte Ueberlegenheit der Stufe) auf die Feindbasis
@@ -109,8 +126,30 @@ pub fn auftrag(welt: &mut dyn Welt, z: &mut Zustand) -> Option<Auftrag> {
 
 /// Trigger der Mission: Aussenposten (zweite Basis) an diesem Ort, mit dieser Groesse und optional diesen Baken
 pub fn setzeAussenposten(welt: &mut dyn Welt, z: &mut Zustand, x: i32, y: i32, groesse: i32, baken: &[(i32, i32)]) {
-    POSTEN.with(|p| p.borrow_mut()[sp(z)].push(Posten { x, y, groesse: groesse.clamp(1, 4), baken: baken.to_vec() }));
+    setzePosten(welt, z, x, y, groesse, baken, Some(super::zwecke::ZWECK_ERZ));
+}
+
+/// Befohlene Basis (Befehl basis=, op2-ki#7 Stufe 4) bzw. Aussenposten: Auftrag N anlegen (N = Zahl der bisherigen Auftraege
+/// + 1, Rueckgabe). Groesse 4 = unabhaengige Basis; der Zweck (None = die KI entscheidet) wird ihr erster Zweck.
+pub fn setzePosten(welt: &mut dyn Welt, z: &mut Zustand, x: i32, y: i32, groesse: i32, baken: &[(i32, i32)], zweck: Option<usize>) -> i32 {
+    let n = AUFTRAEGE.with(|a| { let mut a = a.borrow_mut(); a[sp(z)].0 += 1; a[sp(z)].0 });
+    POSTEN.with(|p| p.borrow_mut()[sp(z)].push(Posten { x, y, groesse: groesse.clamp(1, 4), baken: baken.to_vec(), zweck, auftrag: n }));
     melde(welt, z, "modus", mapCommandCenter, x, y, &format!("Mission: Aussenposten bei {},{} befohlen (Groesse {}, {} Baken vorgegeben)", x, y, groesse.clamp(1, 4), baken.len()));
+    n
+}
+
+/// Zahl der bisherigen Auftraege (status 12)
+pub fn postenAuftraege(z: &Zustand) -> i32 { AUFTRAEGE.with(|a| a.borrow()[sp(z)].0) }
+
+/// Auftrag N verworfen (kein Platz frei): fuer status 200+N
+pub fn postenVerworfen(z: &Zustand, n: i32) { AUFTRAEGE.with(|a| a.borrow_mut()[sp(z)].1.push(n)); }
+
+/// Stand des Auftrags N, soweit modus ihn kennt: Some(1) noch nicht begonnen, Some(4) verworfen, None sonst (dann
+/// zweitbasis::befohleneBasis)
+pub fn postenStand(z: &Zustand, n: i32) -> Option<i32> {
+    if POSTEN.with(|p| p.borrow()[sp(z)].iter().any(|q| q.auftrag == n)) { return Some(1); }
+    if AUFTRAEGE.with(|a| a.borrow()[sp(z)].1.contains(&n)) { return Some(4); }
+    None
 }
 
 /// Naechster offener Aussenposten-Auftrag (wird damit entnommen); PAR testPosten loest im Simulator einmal einen aus

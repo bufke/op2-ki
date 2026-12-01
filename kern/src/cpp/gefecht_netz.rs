@@ -47,7 +47,7 @@ impl Netz {
             let mut a = 0.0f32;
             let o = M + j * M;
             for i in 0..M { a += self.w[o + i] * x[i]; }
-            y += self.w[M + h * M + j] * a.tanh();
+            y += self.w[M + h * M + j] * libm::tanhf(a);
         }
         y
     }

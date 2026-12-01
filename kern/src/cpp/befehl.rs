@@ -7,7 +7,11 @@
 //!   angriff=1  ziel=basis|basis:0|punkt:x,y|schwaechste  art=basis|ziel|ueberfall|halten  parallel=1  emp=1
 //!            einheiten=Lynx/Microwave:6,Panther/RPG:4|beste:8|vorhanden  rueckzug=50  frist=20000
 //!   verteidigung=1  wache=6  einheiten=Tiger/ESG:4  bereich=x1,y1,x2,y2  turm=ESG  patrouille=0
-//!   rolle=2  stufe=1  eigeneAngriffe=0  aussenposten=x,y,groesse[,bakeX,bakeY]  und jede Stellschraube (zbWache=6 ...)
+//!   basis=x,y[,zweck][,bakeX,bakeY]                           -> neue Basis am Ort (zweck erz|platz|front|zuflucht, ohne:
+//!                                                                 die KI entscheidet), wie weit sie ausgebaut wird, entscheidet
+//!                                                                 die KI; alt: aussenposten=x,y,groesse[,bakeX,bakeY] (Groesse
+//!                                                                 wird ignoriert, Zweck Erz)
+//!   rolle=2  stufe=1  eigeneAngriffe=0  gruendung=0  und jede Stellschraube (zbWache=6 ...)
 //!
 //! Rueckmeldungen liest die Mission mit status(): Phasen, Angriffe, Angriffe auf die Basis, Satelliten, Gebaeude, Armee.
 //! Mission commands during the game: script phases (build/research/vehicle lists), attack and defence orders, settings.
@@ -63,6 +67,8 @@ fn mit<R>(z: &Zustand, f: impl FnOnce(&mut Stand) -> R) -> R { STAND.with(|s| f(
 
 /// Neues Spiel
 pub fn zuruecksetzen(z: &Zustand) { mit(z, |s| *s = Stand::default()); }
+/// Neue Partie im selben Thread: alle Spieler (globale::zuruecksetzen)
+pub fn zuruecksetzen_befehl() { STAND.with(|s| *s.borrow_mut() = Default::default()); }
 
 // ---------------------------------------------------------------------------------------------- Lesen der Befehle
 
@@ -158,18 +164,24 @@ pub fn befehl(welt: &mut dyn Welt, z: &mut Zustand, text: &str) {
             melde(welt, z, "befehl", mapGuardPost, z.bx, z.by, &txt);
         }
     }
-    // Aussenposten
-    if let Some(p) = wert("aussenposten") {
-        let v = zahlen(&p);
-        if v.len() >= 2 {
-            let baken: Vec<(i32, i32)> = if v.len() >= 5 { vec![(v[3], v[4])] } else { Vec::new() };
-            super::modus::setzeAussenposten(welt, z, v[0], v[1], v.get(2).copied().unwrap_or(4), &baken);
+    // Neue Basis (op2-ki#7 Stufe 4, editor#7): basis=x,y[,zweck][,bakeX,bakeY]; alt aussenposten=x,y,groesse[,bakeX,bakeY]
+    // wird als neue Basis am Ort gelesen (Groesse ignoriert, Bake bleibt, Zweck Erz wie bisher). Jede Zeile ist ein Auftrag.
+    for (k, v) in paare.iter() {
+        let neu = match k.as_str() { "basis" => true, "aussenposten" => false, _ => continue };
+        match basisLesen(v, neu) {
+            Ok((x, y, zweck, baken)) => {
+                let n = super::modus::setzePosten(welt, z, x, y, 4, &baken, zweck);
+                let zw = zweck.map(|i| super::zwecke::ZWECK_NAMEN[i]).unwrap_or("die KI entscheidet");
+                melde(welt, z, "befehl", mapCommandCenter, x, y, &format!("Befehl: neue Basis {} bei {},{} (Zweck {}{}{})", n, x, y, zw,
+                      baken.first().map(|b| format!(", Bake {},{}", b.0, b.1)).unwrap_or_default(), if neu { "" } else { ", alter Befehl aussenposten=" }));
+            }
+            Err(e) => melde(welt, z, "fehler", mapNone, z.bx, z.by, &format!("Befehl: '{}={}' -- {}", k, v, e)),
         }
     }
     // alles andere: Rolle, Stufe, eigene Angriffe, Stellschrauben
     for (k, v) in paare.iter() {
         if matches!(k.as_str(), "phase" | "bauen" | "forschen" | "fahrzeuge" | "grundversorgung" | "reihenfolge" | "drehbuch" | "angriff" | "ziel" | "art"
-                    | "parallel" | "emp" | "einheiten" | "rueckzug" | "frist" | "staerke" | "verteidigung" | "wache" | "bereich" | "turm" | "aussenposten") { continue; }
+                    | "parallel" | "emp" | "einheiten" | "rueckzug" | "frist" | "staerke" | "verteidigung" | "wache" | "bereich" | "turm" | "aussenposten" | "basis") { continue; }
         let Ok(w) = v.parse::<f64>() else { melde(welt, z, "fehler", mapNone, z.bx, z.by, &format!("Befehl: '{}={}' ist keine Zahl", k, v)); continue };
         match k.as_str() {
             "rolle" => super::modus::setzeRolle(welt, z, w as i32),
@@ -183,6 +195,28 @@ pub fn befehl(welt: &mut dyn Welt, z: &mut Zustand, text: &str) {
             }
         }
     }
+}
+
+/// Ort, Zweck und Bake aus "x,y[,zweck][,bakeX,bakeY]" (neu = Befehl basis=) bzw. "x,y,groesse[,bakeX,bakeY]" (alt,
+/// aussenposten=: Groesse ignoriert, Zweck Erz). Zweck: erz, platz, front, zuflucht; leer/ki/auto = die KI entscheidet.
+pub fn basisLesen(s: &str, neu: bool) -> Result<(i32, i32, Option<usize>, Vec<(i32, i32)>), String> {
+    let teile: Vec<&str> = s.split(',').map(|t| t.trim()).collect();
+    let zahl = |t: &str| t.parse::<i32>().ok();
+    let (Some(x), Some(y)) = (teile.first().and_then(|t| zahl(t)), teile.get(1).and_then(|t| zahl(t))) else { return Err("Ort x,y fehlt".into()) };
+    let mut rest = &teile[2..];
+    let zweck = if !neu {
+        if !rest.is_empty() { rest = &rest[1..]; }   // Groesse
+        Some(super::zwecke::ZWECK_ERZ)
+    } else if rest.first().is_some_and(|t| zahl(t).is_none()) {
+        let w = rest[0].to_lowercase(); rest = &rest[1..];
+        match w.as_str() {
+            "" | "ki" | "auto" => None,
+            _ => match super::zwecke::ZWECK_NAMEN.iter().position(|n| *n == w) { Some(i) => Some(i), None => return Err(format!("unbekannter Zweck '{}' (erz, platz, front, zuflucht)", w)) },
+        }
+    } else { None };
+    let b: Vec<i32> = rest.iter().filter_map(|t| zahl(t)).collect();
+    if b.len() != rest.len() || (b.len() != 0 && b.len() != 2) { return Err("Bake als bakeX,bakeY erwartet".into()); }
+    Ok((x, y, zweck, if b.len() == 2 { vec![(b[0], b[1])] } else { Vec::new() }))
 }
 
 /// "Tokamak:2,GuardPost:3@150,140,8,Agridome" -- ein "@" nimmt die folgenden Zahlen (x, y, Umkreis) mit
@@ -507,9 +541,13 @@ pub fn turmWaffe(z: &Zustand) -> i32 { mit(z, |s| s.verteidigung.as_ref().map(|v
 
 /// Rueckmeldung an die Mission. Codes: 1 zuletzt fertige Phase, 2 laufende Phase (0 keine), 3 Angriff (0 keiner, 1 Truppe
 /// wird gebaut, 2 unterwegs, 3 zuletzt gewonnen, 4 zuletzt abgebrochen), 4 beendete befohlene Angriffe, 5 Tick des letzten
-/// Angriffs auf die Basis, 6 Satelliten im All, 7 Gebaeude, 8 Kampffahrzeuge, 9 Kampfwert der Armee, 10 zweite Basen
-/// selbststaendig; 100+id: Phase id fertig (1/0)
+/// Angriffs auf die Basis, 6 Satelliten im All, 7 Gebaeude, 8 Kampffahrzeuge, 9 Kampfwert der Armee, 10 befohlene Basen,
+/// die stehen (selbststaendig, Kommandozentrale steht), 11 Zahl der stehenden Basen mit der Startbasis (fertige
+/// Kommandozentralen, naeher als 30 Kacheln beieinander = eine), 12 Zahl der Befehle basis=/aussenposten= bisher;
+/// 101..199: Phase id = code - 100 fertig (1/0); 200+N: befohlene Basis N (N = Reihenfolge der Befehle basis=/aussenposten=,
+/// ab 1): 0 kein solcher Befehl, 1 unterwegs, 2 steht, 3 verloren, 4 verworfen
 pub fn status(welt: &mut dyn Welt, z: &Zustand, code: i32) -> i32 {
+    if code > 200 { return super::zweitbasis::befohleneBasis(welt, z, code - 200); }
     if code > 100 { return mit(z, |s| s.fertig.contains(&(code - 100))) as i32; }
     match code {
         1 => mit(z, |s| s.zuletzt),
@@ -521,7 +559,32 @@ pub fn status(welt: &mut dyn Welt, z: &Zustand, code: i32) -> i32 {
         7 => GEBAEUDE.iter().map(|&t| welt.PlayerBuildingEnum(z.spieler, t).len() as i32).sum(),
         8 => welt.PlayerVehicleEnum(z.spieler).into_iter().filter(|&u| welt.IsLive(u) && kaempfer(welt, u)).count() as i32,
         9 => z.eigeneArmee,
-        10 => (0..super::zweitbasis::MAX_ZB).filter(|&k| { let s = super::zweitbasis::zb(z.spieler, k); s.groesse == 4 && s.phase >= 5 }).count() as i32,
+        10 => super::zweitbasis::befohleneStehen(welt, z),
+        11 => super::zweitbasis::basenZahl(welt, z),
+        12 => super::modus::postenAuftraege(z),
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn basis_befehl_lesen() {
+        use super::super::zwecke::{ZWECK_ERZ, ZWECK_FRONT};
+        assert_eq!(basisLesen("10,20", true), Ok((10, 20, None, vec![])));
+        assert_eq!(basisLesen("10,20,front", true), Ok((10, 20, Some(ZWECK_FRONT), vec![])));
+        assert_eq!(basisLesen("10, 20, Erz, 26, 6", true), Ok((10, 20, Some(ZWECK_ERZ), vec![(26, 6)])));
+        assert_eq!(basisLesen("10,20,26,6", true), Ok((10, 20, None, vec![(26, 6)])));
+        assert_eq!(basisLesen("10,20,,26,6", true), Ok((10, 20, None, vec![(26, 6)])));
+        assert_eq!(basisLesen("10,20,ki", true), Ok((10, 20, None, vec![])));
+        assert!(basisLesen("10,20,burg", true).is_err());
+        assert!(basisLesen("10", true).is_err());
+        assert!(basisLesen("10,20,26", true).is_err());
+        // alt: Groesse ignoriert, Zweck Erz, Bake bleibt
+        assert_eq!(basisLesen("160,145,2", false), Ok((160, 145, Some(ZWECK_ERZ), vec![])));
+        assert_eq!(basisLesen("160,145,4,182,164", false), Ok((160, 145, Some(ZWECK_ERZ), vec![(182, 164)])));
+        assert_eq!(basisLesen("160,145", false), Ok((160, 145, Some(ZWECK_ERZ), vec![])));
     }
 }

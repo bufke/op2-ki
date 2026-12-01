@@ -87,7 +87,7 @@ pub fn koloniePlatz(welt: &mut dyn Welt, z: &mut Zustand) -> i32 {
     for sk in 0..8 {
         if (z.angriffSektoren & (1 << sk)) == 0 { continue; }
         let w = sk as f64 * 3.14159265358979 / 4.0;
-        let (ux, uy) = (w.cos(), w.sin());
+        let (ux, uy) = (libm::cos(w), libm::sin(w));
         if ux * eux + uy * euy > 0.7 { continue; } // liegt schon in der Front
         rt[nr] = R { ux, uy, gewicht: 1.0 }; nr += 1;
     }
@@ -118,7 +118,7 @@ pub fn koloniePlatz(welt: &mut dyn Welt, z: &mut Zustand) -> i32 {
                 if idx >= 0 {
                     melde(welt, z, "kampf", mapGuardPost, x, y, &format!("Wachturm {} (Richtung {} Grad, Reihe {}, Platz {} der Linie)",
                           if reihe[q] == 0 { "in der Front zum Feind" } else { "auf einer Seite, von der schon angegriffen wurde" },
-                          (d.uy.atan2(d.ux) * 180.0 / 3.14159265358979) as i32, zeile + 1, k + 1));
+                          (libm::atan2(d.uy, d.ux) * 180.0 / 3.14159265358979) as i32, zeile + 1, k + 1));
                 }
                 return idx;
             }
@@ -296,7 +296,7 @@ pub fn bauAufzeichnen(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, warum: &st
     let (px0, py0) = (z.plaetze[iu].x0 as i32, z.plaetze[iu].y0 as i32);
     let ort = engine(welt, z, px0 + g.w / 2, py0 + g.h / 2);
     let waffe = if typ == mapGuardPost { eigeneWaffe(welt, z) } else { mapNone };
-    welt.RecordBuilding(super::super::zweitbasis::gruppeAm(z, px0, py0), ort, typ, waffe);
+    welt.RecordBuilding(z.bau, ort, typ, waffe);
     // Missionsmodus: keine Mauerstuecke an jedem Turm, die Mauern stehen an den Zugaengen aus dem Gelaende (mauer.rs)
     if typ == mapGuardPost && !super::super::mauer::istZugangTurm(z, px0, py0) && !super::super::modus::vh(z).mauernAnZugaengen { mauerNeben(welt, z, px0, py0); }
     if z.feindGemeldet != 0 && (typ == mapTokamak || typ == mapCommonOreSmelter || typ == mapCommandCenter || typ == mapVehicleFactory) {

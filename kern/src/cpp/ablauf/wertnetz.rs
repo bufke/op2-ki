@@ -75,7 +75,7 @@ pub fn rechnen(welt: &mut dyn Welt, n: &Netz, x: &[f32], anzahl: i32, out: &mut 
         for j in 0..sp {
             let mut s = n.b[k][j];
             for i in 0..breite { s += a[i] * n.W[k][i * sp + j]; }
-            neu[j] = if n.tanh_[k] != 0 { s.tanh() } else { s };
+            neu[j] = if n.tanh_[k] != 0 { libm::tanhf(s) } else { s };
         }
         breite = sp;
         for j in 0..breite { a[j] = neu[j]; }

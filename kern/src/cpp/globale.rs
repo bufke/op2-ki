@@ -53,4 +53,21 @@ pub fn zuruecksetzen() {
     g_kraftSpieler.with(|v| v.set(1));
     g_waffeBegonnen.with(|v| *v.borrow_mut() = [0; 8]);
     g_platz.with(|v| *v.borrow_mut() = [[[0; 2]; 5]; 8]);
+    // Alle uebrigen Thread-Locals der Partie (sonst erbt die naechste Partie im selben Thread Caches, Konvois, Mauer-
+    // Warteschlangen und Befehle der vorigen). Reported-by: Bufke (GitHub fefi-byte/op2-ki#2).
+    // Bleiben bewusst: Umgebungs-Schalter (einmal je Thread gelesen), feste Tabellen (tb.rs), Zeitmessung OP2KI_PROFIL
+    // (summiert ueber alle Partien des Threads) und die offene Befehlsdatei OP2KI_BEFEHLE.
+    parameterText.with(|t| *t.borrow_mut() = Default::default());
+    super::routen::zuruecksetzen();
+    super::truppplan::zuruecksetzen();
+    super::daten::zuruecksetzen();
+    super::modus::zuruecksetzen_modus();
+    super::befehl::zuruecksetzen_befehl();
+    super::anmeldung::zuruecksetzen_anmeldung();
+    super::kampf::zuruecksetzen_kampf();
+    super::bau::zuruecksetzen_netz();
+    super::hilfen::zuruecksetzen_wege();
+    super::hilfen::zuruecksetzen_kraft();
+    super::planung::zuruecksetzen_platzwahl();
+    super::basiswelt::zuruecksetzen_sicht();
 }

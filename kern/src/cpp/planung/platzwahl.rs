@@ -21,6 +21,7 @@ pub fn hindernisse(welt: &mut dyn Welt, z: &Zustand, out: &mut [Rechteck], max: 
 thread_local! { static OHNE_PLAN: std::cell::Cell<bool> = std::cell::Cell::new(false); }
 /// Aussenposten der Mission: Plaetze ohne den Bebauungsplan der Hauptbasis waehlen (sonst landet die Schmelze daheim)
 pub fn ohnePlan(an: bool) { OHNE_PLAN.with(|c| c.set(an)); }
+pub fn zuruecksetzen_platzwahl() { OHNE_PLAN.with(|c| c.set(false)); }
 
 /// Bauplatz fuer `typ` waehlen: Drehbuch, Bezirke, Bebauungsplan (grosse Gebaeude), am Roehrenstutzen, fern (PAR platzFern),
 /// Plan als Rueckfall. Liefert den Platz-Eintrag in z.plaetze oder -1. Rust 2026-11-18 aufgeteilt (Verhalten gleich).

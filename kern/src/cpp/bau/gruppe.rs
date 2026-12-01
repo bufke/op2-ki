@@ -7,8 +7,13 @@ use super::{GEBAEUDE, TECH_RAUMFAHRT, B_ZIEL};
 pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     let p = z.spieler;
     let t = welt.Tick();
-    // Warteplatz der Gruppe: unter der Basis, frei von Gebaeuden und Erzwegen; alle 2000 Ticks neu pruefen (die Basis waechst)
-    if z.bauAn == 0 || t % 2000 < TAKT {
+    // Warteplatz der Gruppe: unter der Basis, frei von Gebaeuden und Erzwegen; alle 2000 Ticks neu pruefen (die Basis waechst).
+    // Der gemerkte Platz (g_platz) gilt der Startbasis; eine andere Basis legt ihre Gruppe nur an.
+    let start = basisNr(z) == 0;
+    // Zweitbasis ohne eigene Strukturfabrik (geteilte Gruppe): die Gruppe der Startbasis; die legt sie an und loest sie auf
+    let geteilt = geteilt(z);
+    if geteilt && !geteiltUebernehmen(z) { return; }
+    if z.bauAn == 0 || (start && t % 2000 < TAKT) {
         let mut rx = z.bx;
         let mut ry = z.by + 9;
         freierWarteplatz(welt, z, &mut rx, &mut ry, 2, false);
@@ -25,11 +30,15 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
             welt.SetRect(z.bau, ruhe);
             melde(welt, z, "info", mapStructureFactory, rx, ry, &format!("Warteplatz der BuildingGroup verlegt nach {},{} (alter Platz belegt)", rx, ry));
         }
-        g_platz.with(|v| { v.borrow_mut()[(p & 7) as usize][3] = [rx, ry]; });
+        if start { g_platz.with(|v| { v.borrow_mut()[(p & 7) as usize][3] = [rx, ry]; }); }
     }
-    // Einheiten aufnehmen: fertige, ruhige Strukturfabriken und alle ConVecs
+    // Einheiten aufnehmen: fertige, ruhige Strukturfabriken und alle ConVecs -- die der Basis (mit mehreren Basen sieht jede nur
+    // ihre Einheiten, basiswelt.rs; fuer eine zweite Basis bestellte nimmt keine andere auf)
     for u in welt.PlayerBuildingEnum(p, mapStructureFactory) {
-        if bereit(welt, u) && !inGruppe(welt, z.bau, u) && !super::super::zweitbasis::gehoertBasis(z, u) && !super::super::zweitbasis::amPosten(welt, z, u) {
+        // geteilte Gruppe: ihre eigene Strukturfabrik kommt nicht in die Gruppe der Startbasis, sondern in ihre eigene
+        // (zweitbasis::zweitGruppe) -- Einheiten aus einer Gruppe holen liess das Original abstuerzen
+        if geteilt { continue; }
+        if bereit(welt, u) && !inGruppe(welt, z.bau, u) {
             welt.TakeUnit(z.bau, u);
             let lo = welt.Location(u);
             let (x, y) = (edX(welt, z, lo), edY(welt, z, lo));
@@ -38,7 +47,6 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     }
     let mut getragen = [0i32; 128];
     for u in welt.PlayerVehicleEnum(p) {
-        if super::super::zweitbasis::gehoertBasis(z, u) || super::super::zweitbasis::reserviert(welt, z, u) { continue; }
         if z.vorratCv > 0 && u == z.vorratCv { continue; }   // baut die Startbausaetze daneben   // Missionsmodus: Einheit der zweiten Basis
         if welt.GetType(u) == mapEarthworker && !inGruppe(welt, z.bau, u) { welt.TakeUnit(z.bau, u); continue; } // baut die Roehren
         if welt.GetType(u) != mapConVec { continue; }
@@ -52,13 +60,11 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     for i in 0..z.anzahlPlaetze as usize {
         let q = z.plaetze[i];
         if q.zustand != P_FAHRT && q.zustand != P_BAUT { continue; }
-        let eigen = super::super::zweitbasis::gruppeAm(z, q.x0 as i32, q.y0 as i32) == z.bau;
         if stehtDa(welt, z, &q) {
             z.plaetze[i].zustand = P_STEHT; z.plaetze[i].seit = t;
             melde(welt, z, "fertig", q.typ as i32, q.x0 as i32, q.y0 as i32, "Gebaeude steht (im Bau oder fertig)");
             continue;
         }
-        if !eigen { continue; }   // baut die Gruppe der zweiten Basis
         if z.vorratPlatz == i as i32 + 1 { continue; }   // baut der Vorrat-ConVec
         offen += 1;
         if t - q.seit > GEDULD_GRUPPE && selten(welt, z, 1, 3000) {
@@ -67,11 +73,14 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
                            t - q.seit, l.erz, l.selten, if l.sf != 0 { "da" } else { "fehlt" }));
         }
     }
+    // die Auftraege der Zweitbasen in derselben Gruppe zaehlen mit (die Gruppe baut nacheinander)
+    let fremdOffen = geteiltOffen(z, -1);
+    offen += fremdOffen;
     // PAR bauAbbruch (2026-11-20): ein aufgezeichneter Bau, der nach so vielen Ticks noch nicht steht, sperrt die Gruppe fuer
     // alles andere (mp4_08: ein Wachturm 33000 Ticks, Medical Center und Schmelze kamen nie). Die Welt kennt kein Loeschen
     // einzelner Auftraege: Platz sperren, BuildingGroup aufloesen und neu anlegen, die anderen offenen Plaetze freigeben.
     let ab = 8000;   // bauAbbruch fest
-    if ab > 0 && offen > 0 {
+    if ab > 0 && offen > 0 && !geteilt {
         let mut haengt: Option<usize> = None;
         for i in 0..z.anzahlPlaetze as usize {
             let q = z.plaetze[i];
@@ -81,14 +90,30 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
                 let d = ((((q.x0 as i32 - z.bx).pow(2) + (q.y0 as i32 - z.by).pow(2)) as f64).sqrt() - 15.0).max(0.0);
                 ab + (d * 150.0) as i32
             } else { ab };
-            if (q.zustand == P_FAHRT || q.zustand == P_BAUT) && t - q.seit > geduld && super::super::zweitbasis::gruppeAm(z, q.x0 as i32, q.y0 as i32) == z.bau { haengt = Some(i); break; }
+            if (q.zustand == P_FAHRT || q.zustand == P_BAUT) && t - q.seit > geduld { haengt = Some(i); break; }
+        }
+        // ein haengender Auftrag einer Zweitbasis in derselben Gruppe sperrt sie ebenso: Platz dort sperren, Gruppe neu
+        if haengt.is_none() && fremdOffen > 0 {
+            // ihre Plaetze liegen fern: Fahrzeit dazu (die ConVecs holen jeden Bausatz daheim), wie ferneBauGeduld im Missionsmodus
+            let (bx, by) = (z.bx, z.by);
+            let geduld = |x0: i32, y0: i32| ab + (((((x0 - bx).pow(2) + (y0 - by).pow(2)) as f64).sqrt() - 15.0).max(0.0) * 150.0) as i32;
+            if let Some((j, i, typ, x0, y0)) = geteiltHaengt(z, t, geduld) {
+                for k in 0..z.anzahlPlaetze as usize { if z.plaetze[k].zustand == P_FAHRT || z.plaetze[k].zustand == P_BAUT { z.plaetze[k].zustand = P_FREI; } }
+                geteiltAufloesen(z, Some((j, i)));
+                let g = z.bau; welt.Destroy(g); z.bauAn = 0;
+                if super::super::modus::vh(z).roehrenPflege {
+                    for i in 0..z.anzahlRoehren.max(0) as usize { if z.roehren[i].zustand == 1 { z.roehren[i].zustand = 2; } }
+                }
+                melde(welt, z, "diagnose", typ, x0, y0, &format!("Bauauftrag der Zweitbasis {} abgebrochen nach mehr als {} Ticks ohne Fortschritt (Geduld nach Entfernung) -- Platz gesperrt, BuildingGroup neu", j, geduld(x0, y0)));
+                return;
+            }
         }
         if let Some(i) = haengt {
             let q = z.plaetze[i];
             for j in 0..z.anzahlPlaetze as usize {
-                let fremd = super::super::zweitbasis::gruppeAm(z, z.plaetze[j].x0 as i32, z.plaetze[j].y0 as i32) != z.bau;
-                if (z.plaetze[j].zustand == P_FAHRT || z.plaetze[j].zustand == P_BAUT) && !fremd { z.plaetze[j].zustand = if j == i { P_GESPERRT } else { P_FREI }; }
+                if z.plaetze[j].zustand == P_FAHRT || z.plaetze[j].zustand == P_BAUT { z.plaetze[j].zustand = if j == i { P_GESPERRT } else { P_FREI }; }
             }
+            geteiltAufloesen(z, None);
             let g = z.bau; welt.Destroy(g); z.bauAn = 0;
             // Missionsmodus: mit der Gruppe sind auch ihre Roehrenauftraege weg -- offen gefuehrte Roehren freigeben, sonst
             // wartete anschluss fuer immer auf sie (cm03: 6 Kacheln 130 000 Ticks, die Fahrzeugfabrik blieb ohne Personal).
@@ -106,8 +131,13 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     for j in 0..128i32 {
         let k = if j == 0 { mapCommandCenter } else if j == mapCommandCenter { 0 } else { j };
         if k <= 0 { continue; }
-        while getragen[k as usize] > geplant(welt, z, k) {
-            if !bauAufzeichnen(welt, z, k, "Bausatz liegt schon auf einem ConVec") { getragen[k as usize] = 0; break; }
+        while getragen[k as usize] > geplant(welt, z, k) + geteiltOffen(z, k) {
+            // Stufe Halten (Aussenposten): ohne Bebauungsplan und Bezirke, wie seine Bauliste (zweitbasis::postenBei)
+            let halten = stufenAktiv(z).bau == Stufe::Halten;
+            if halten { super::super::planung::ohnePlan(true); }
+            let ok = bauAufzeichnen(welt, z, k, "Bausatz liegt schon auf einem ConVec");
+            if halten { super::super::planung::ohnePlan(false); }
+            if !ok { getragen[k as usize] = 0; break; }
             offen += 1;
         }
     }
@@ -115,6 +145,11 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     // ein ConVec dafuer frei ist und eine Strukturfabrik in der Gruppe arbeitet. Gemessen 2026-11-19 mit 2: die
     // BuildingGroup baut die Liste trotzdem nacheinander ab, der zweite Bau wartete 6000-9000 Ticks und band sein Erz;
     // Sparring 2/9 statt 4/9 -- der Engpass sind die Arbeiter, nicht die Zahl der Auftraege
+    // Stufe Halten (Aussenposten): Neues nur aus der Bauliste ihrer Art
+    if stufenAktiv(z).bau == Stufe::Halten {
+        if istZweit(z) { super::super::zweitbasis::zweitBau(welt, z, l); } else { super::super::zweitbasis::postenBau(welt, z, l); }
+        return;
+    }
     let gleichzeitig = 1;   // bauGleichzeitig fest
     if offen >= gleichzeitig || l.sf == 0 || !inGruppe(welt, z.bau, l.sf) { return; }
     if offen > 0 && offen >= welt.PlayerVehicleEnum(p).into_iter().filter(|&u| welt.GetType(u) == mapConVec && welt.IsLive(u)).count() as i32 { return; }

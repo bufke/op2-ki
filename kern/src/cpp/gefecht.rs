@@ -291,7 +291,7 @@ fn abstandHalten(welt: &mut dyn Welt, z: &Zustand, t: i32, sp: usize, eigene: &[
             // geradeaus zurueck, sonst schraeg links/rechts
             let mut gewaehlt: Option<(i32, i32)> = None;
             for winkel in [0.0f64, 0.5, -0.5, 1.0, -1.0] {
-                let (c, s) = (winkel.cos(), winkel.sin());
+                let (c, s) = (libm::cos(winkel), libm::sin(winkel));
                 let (rx, ry) = (ux * c - uy * s, ux * s + uy * c);
                 let (nx, ny) = ((x as f64 + rx * schritt).round() as i32, (y as f64 + ry * schritt).round() as i32);
                 if (nx, ny) == (x, y) || belegt.contains(&(nx, ny)) { continue; }

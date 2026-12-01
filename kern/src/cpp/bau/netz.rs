@@ -38,6 +38,11 @@ thread_local! {
     /// Dock-Kacheln eigener Gebaeude: dort keine Roehre (Missionsmodus; im Original blieben solche Roehren unbebaut liegen)
     static DOCKS: std::cell::RefCell<Vec<(i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
+pub fn zuruecksetzen_netz() {
+    NETZ_ZIEL.with(|n| *n.borrow_mut() = None);
+    OFFEN_ZIEL.with(|o| o.borrow_mut().clear());
+    DOCKS.with(|d| d.borrow_mut().clear());
+}
 
 /// Dock-Kacheln aller eigenen Gebaeude mit Dock (Fabriken, Schmelzen, Lager, Garage, Raumhafen)
 pub fn dockKacheln(welt: &mut dyn Welt, z: &Zustand) -> Vec<(i32, i32)> {
@@ -231,7 +236,9 @@ pub fn anschluss(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     if t < z.naechsterAnschluss || z.bauAn == 0 { return; }
     z.naechsterAnschluss = t + 200;
     let offen = roehrenPruefen(welt, z, t);
-    if offen != 0 && std::env::var("OP2KI_ROEHRE_DIAG").is_ok() && t % 4000 < 200 {
+    // einmal je Thread lesen (wie OP2KI_PROFIL/OP2KI_KAMERA), nicht je Schritt -- Bufke, GitHub fefi-byte/op2-ki#2
+    thread_local! { static AN: bool = std::env::var("OP2KI_ROEHRE_DIAG").is_ok(); }
+    if offen != 0 && AN.with(|a| *a) && t % 4000 < 200 {
         let v: Vec<String> = (0..z.anzahlRoehren.max(0) as usize).filter(|&i| z.roehren[i].zustand == 1).map(|i| { let r = z.roehren[i];
             let lo = engine(welt, z, r.x1 as i32, r.y1 as i32); let n = welt.LocationEnumerator(lo).len();
             format!("{},{} seit {} Einheiten {}", r.x1, r.y1, t - r.seit, n) }).collect();
@@ -447,7 +454,7 @@ pub(super) fn anschliessen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i3
         }
         if schon { continue; }
         let ort = engine(welt, z, wx[i] as i32, wy[i] as i32);
-        welt.RecordTube(super::super::zweitbasis::gruppeAm(z, wx[i] as i32, wy[i] as i32), ort);
+        welt.RecordTube(z.bau, ort);
         if (z.anzahlRoehren as usize) < MAX_ROEHREN {
             let idx = z.anzahlRoehren as usize;
             z.anzahlRoehren += 1;

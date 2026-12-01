@@ -36,7 +36,7 @@ thread_local! {
     static ACHSE_SEIT: RefCell<[[i32; MAX_BASEN]; 8]> = const { RefCell::new([[0; MAX_BASEN]; 8]) };
     static EW_SEIT: RefCell<[[i32; MAX_BASEN]; 8]> = const { RefCell::new([[-100_000; MAX_BASEN]; 8]) };
 }
-pub fn zuruecksetzen_bezirke() { RAUM_RESERVE.with(|r| *r.borrow_mut() = [None; 8]); FESTUNG.with(|f| *f.borrow_mut() = [false; 8]); ANKER.with(|a| *a.borrow_mut() = [[None; MAX_BASEN]; 8]); ACHSE.with(|a| *a.borrow_mut() = [[[0; 5]; MAX_BASEN]; 8]); ACHSE_SEIT.with(|a| *a.borrow_mut() = [[0; MAX_BASEN]; 8]); EW_SEIT.with(|a| *a.borrow_mut() = [[-100_000; MAX_BASEN]; 8]); }
+pub fn zuruecksetzen_bezirke() { RAUM_RESERVE.with(|r| *r.borrow_mut() = [None; 8]); FESTUNG.with(|f| *f.borrow_mut() = [false; 8]); FESTUNG_SEIT.with(|f| *f.borrow_mut() = [0; 8]); ANKER.with(|a| *a.borrow_mut() = [[None; MAX_BASEN]; 8]); ACHSE.with(|a| *a.borrow_mut() = [[[0; 5]; MAX_BASEN]; 8]); ACHSE_SEIT.with(|a| *a.borrow_mut() = [[0; MAX_BASEN]; 8]); EW_SEIT.with(|a| *a.borrow_mut() = [[-100_000; MAX_BASEN]; 8]); }
 
 /// Eignung eines Mittelpunkts: bebaubare Kacheln im 9x9-Feld, -1 = nicht (auf kurzem Weg) erreichbar
 fn eignung(welt: &mut dyn Welt, z: &Zustand, x: i32, y: i32, r: f64) -> i32 {
@@ -58,7 +58,7 @@ fn anker(welt: &mut dyn Welt, z: &mut Zustand) -> Anker {
     let (bx, by) = (z.bx, z.by);
     let (mut ex, mut ey) = (0.0f64, 0.0f64);
     feindRichtung(welt, z, bx, by, &mut ex, &mut ey);
-    let feind = if ex != 0.0 || ey != 0.0 { Some(ey.atan2(ex)) } else { None };
+    let feind = if ex != 0.0 || ey != 0.0 { Some(libm::atan2(ey, ex)) } else { None };
     // Erz: naechste eigene Mine, sonst die naechste Bake
     let mut erz: Option<(i32, (i32, i32))> = None;
     for typ in [mapCommonOreMine, mapRareOreMine] { for u in welt.PlayerBuildingEnum(z.spieler, typ) {
@@ -67,14 +67,14 @@ fn anker(welt: &mut dyn Welt, z: &mut Zustand) -> Anker {
     } }
     if erz.is_none() { for i in 0..z.kbN.max(0) as usize { let (x, y) = (z.kbX[i] as i32, z.kbY[i] as i32); let d = (x - bx).pow(2) + (y - by).pow(2);
         if erz.is_none_or(|e| d < e.0) { erz = Some((d, (x, y))); } } }
-    let erzW = erz.map(|e| ((e.1 .1 - by) as f64).atan2((e.1 .0 - bx) as f64));
+    let erzW = erz.map(|e| libm::atan2((e.1 .1 - by) as f64, (e.1 .0 - bx) as f64));
     // Kandidaten: 16 Richtungen, Abstand 14 (sonst 16, 12, 18). Gebaut wird im Bezirk erst, wenn seine Roehrenachse liegt
     // (roehrenSchritt) -- ohne das standen bei 14 schon die Startgebaeude lange ohne Strom und Personal (cm03)
     let mut kand: Vec<(f64, (i32, i32), i32)> = Vec::new();
     for k in 0..16 {
         let w = k as f64 * std::f64::consts::PI / 8.0;
         for r in [14.0, 16.0, 12.0, 18.0] {
-            let p = ((bx as f64 + w.cos() * r).round() as i32, (by as f64 + w.sin() * r).round() as i32);
+            let p = ((bx as f64 + libm::cos(w) * r).round() as i32, (by as f64 + libm::sin(w) * r).round() as i32);
             let e = eignung(welt, z, p.0, p.1, r);
             if e >= 45 { kand.push((w, p, e)); break; }
         }
@@ -167,9 +167,9 @@ pub fn roehrenSchritt(welt: &mut dyn Welt, z: &mut Zustand) {
     // einen zweiten bauen lassen (hoechstens zwei, einer je 10000 Ticks)
     let aelteste = (0..z.anzahlRoehren.max(0) as usize).filter(|&i| z.roehren[i].zustand == 1).map(|i| t - z.roehren[i].seit).max();
     if let Some(alt) = aelteste {
-        let ew = welt.PlayerVehicleEnum(z.spieler).into_iter().filter(|&u| welt.GetType(u) == mapEarthworker && !super::zweitbasis::gehoertBasis(z, u) && !super::zweitbasis::reserviert(welt, z, u)).count();
+        let ew = welt.PlayerVehicleEnum(z.spieler).into_iter().filter(|&u| welt.GetType(u) == mapEarthworker).count();
         if alt > 6000 && ew < 2 && t - EW_SEIT.with(|e| e.borrow()[sp][basisNr(z)]) > 10000 && welt.Ore(z.spieler) >= welt.GetOreCost(mapEarthworker, z.spieler) {
-            let vf = welt.PlayerBuildingEnum(z.spieler, mapVehicleFactory).into_iter().find(|&v| !super::zweitbasis::gehoertBasis(z, v) && !welt.IsBusy(v) && welt.HasPower(v) && welt.HasWorkers(v));
+            let vf = welt.PlayerBuildingEnum(z.spieler, mapVehicleFactory).into_iter().find(|&v| !welt.IsBusy(v) && welt.HasPower(v) && welt.HasWorkers(v));
             if let Some(v) = vf {
                 welt.DoProduce(v, mapEarthworker, mapNone); EW_SEIT.with(|e| e.borrow_mut()[sp][basisNr(z)] = t);
                 melde(welt, z, "bau", mapEarthworker, z.bx, z.by, &format!("zweiter Earthworker in Auftrag: Roehren warten seit {} Ticks", alt));
@@ -234,7 +234,7 @@ pub fn roehrenSchritt(welt: &mut dyn Welt, z: &mut Zustand) {
             let c = zelle(welt, z, x, y);
             if zelleRoehre(welt, c) { continue; }
             let ort = engine(welt, z, x, y);
-            welt.RecordTube(super::zweitbasis::gruppeAm(z, x, y), ort);
+            welt.RecordTube(z.bau, ort);
             if (z.anzahlRoehren as usize) < MAX_ROEHREN {
                 let i = z.anzahlRoehren as usize; z.anzahlRoehren += 1;
                 let r = &mut z.roehren[i];
@@ -405,7 +405,7 @@ pub fn festungSchritt(welt: &mut dyn Welt, z: &mut Zustand) {
     let t = welt.Tick();
     if !FESTUNG.with(|f| f.borrow()[sp]) || t - FESTUNG_SEIT.with(|f| f.borrow()[sp]) < 4000 || z.bauAn == 0 { return; }
     if welt.Ore(z.spieler) < 800 || !super::mauer::zugangTurmFehlt(welt, z) { return; }
-    let offen = (0..z.anzahlPlaetze.max(0) as usize).any(|i| { let q = z.plaetze[i]; (q.zustand == P_FAHRT || q.zustand == P_BAUT) && super::zweitbasis::gruppeAm(z, q.x0 as i32, q.y0 as i32) == z.bau });
+    let offen = (0..z.anzahlPlaetze.max(0) as usize).any(|i| { let q = z.plaetze[i]; q.zustand == P_FAHRT || q.zustand == P_BAUT });
     if offen { return; }
     FESTUNG_SEIT.with(|f| f.borrow_mut()[sp] = t);
     bauAufzeichnen(welt, z, mapGuardPost, "Turm der Raumhafen-Festung bzw. eines Zugangs");

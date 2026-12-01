@@ -8,6 +8,7 @@ use super::{GRUPPE_MAX, SCAN_TAKT, WERT_WT, WERT_LYNX, EMP_RADIUS, EMP_FLUG, EMP
 thread_local! {
     static KAMERA: std::cell::Cell<(i32, i32, i32, i32)> = const { std::cell::Cell::new((0, 0, 0, 0)) };   // x, y, Wertung, seit
 }
+pub fn zuruecksetzen_kamera() { KAMERA.with(|k| k.set((0, 0, 0, 0))); }
 pub fn kamera(welt: &mut dyn Welt, z: &Zustand) {
     thread_local! { static AN: bool = std::env::var("OP2KI_KAMERA").is_ok_and(|v| v == "1"); }
     if !AN.with(|a| *a) { return; }

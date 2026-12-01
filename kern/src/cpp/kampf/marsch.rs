@@ -14,6 +14,8 @@ thread_local! { static MARSCH: RefCell<[[Option<Marsch>; 2]; 8]> = RefCell::new(
 pub fn an(_z: &Zustand) -> bool { true }   // marschSammeln fest
 
 /// Neuer Angriff: alte Marschwege vergessen
+/// Neue Partie im selben Thread: alle Spieler (globale::zuruecksetzen)
+pub fn zuruecksetzen_marsch() { MARSCH.with(|m| *m.borrow_mut() = Default::default()); }
 pub fn zuruecksetzen(z: &Zustand) { MARSCH.with(|m| m.borrow_mut()[(z.spieler & 7) as usize] = [None, None]); }
 
 /// Lebende Fahrzeuge der Gruppe (Kacheln)

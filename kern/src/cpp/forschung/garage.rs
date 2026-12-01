@@ -147,11 +147,10 @@ pub fn reparatur(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
         let mut benutzt = [false; 6];
         for j in 0..nb {
             let ziel = beste[j].u;
-            let zp = super::super::zweitbasis::amPosten(welt, z, ziel);
             let zl = welt.Location(ziel);
             let mut wahl: Option<usize> = None; let mut bd = i32::MAX;
             for i in 0..nf {
-                if benutzt[i] || super::super::zweitbasis::gehoertBasis(z, frei[i]) != zp { continue; }
+                if benutzt[i] { continue; }
                 let ul = welt.Location(frei[i]); let d = abstand2(welt, ul.x, ul.y, zl.x, zl.y);
                 if d < bd { bd = d; wahl = Some(i); }
             }
@@ -188,9 +187,21 @@ pub fn reparatur(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
 }
 
 /// Beschaedigte fertige Gebaeude ausserhalb von Gefechten (Tokamak erst ab 5 %)
+/// Startbasis mit automatischen Zweitbasen (BASIS_ZWEIT, PAR zbInstanz): sie repariert deren Gebaeude mit, denn ConVecs und
+/// Spinnen bleiben bei ihr (die Zweitbasis hat keine Reparatureinheiten, Bereich Reparatur dort aus). Aussenposten (Groesse 4)
+/// reparieren selbst mit ihrer Spinne.
 pub(super) fn gebaeudeSchaeden(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, beste: &mut [RepZiel; 6], nb: &mut usize) {
+    let zweit = basisNr(z) == 0 && (1..anzahlBasen(z)).any(|j| z.basen[j].art == BASIS_ZWEIT && z.basen[j].gruendung == 1);
+    let zuordnung = if zweit { Some(super::super::zweitbasis::Zuordnung::von(z)) } else { None };
     for &ty in GEBAEUDE.iter() {
-        for b in welt.PlayerBuildingEnum(z.spieler, ty) {
+        let liste = match zuordnung {
+            None => welt.PlayerBuildingEnum(z.spieler, ty),
+            Some(a) => super::super::basiswelt::ohneSicht(|| welt.PlayerBuildingEnum(z.spieler, ty)).into_iter().filter(|&b| {
+                let k = a.basisVon(&*welt, b);
+                k == 0 || z.basen[k.min(MAX_BASEN - 1)].art == BASIS_ZWEIT
+            }).collect(),
+        };
+        for b in liste {
             // Im Bau zaehlt die fehlende Bauleistung als Schaden -- das ist keine Reparatur.
             let akt = welt.GetCurAction(b);
             if akt == moObjWait || akt == moDevelop || akt == moOperationalWait { continue; }
@@ -260,12 +271,10 @@ pub(super) fn convecAushelfen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, be
     // derselben Basis repariert, der naechste -- sonst fuhren ConVecs ~150 Kacheln zwischen den Basen hin und her
     let mission = super::super::modus::vh(z).basenGetrennt;
     let ziel = beste[0].u;
-    let zielPosten = mission && super::super::zweitbasis::amPosten(welt, z, ziel);
     let zl = welt.Location(ziel);
     let mut bestD = i32::MAX;
     for u in welt.PlayerVehicleEnum(z.spieler) {
         if welt.GetType(u) == mapConVec && welt.GetCurAction(u) == moDone && !welt.IsBusy(u) && (welt.GetCargo(u) <= 0 || welt.GetCargo(u) == mapNone) {
-            if mission && super::super::zweitbasis::gehoertBasis(z, u) != zielPosten { continue; }
             ruhig += 1;
             if !mission { if kandidat == 0 { kandidat = u; } continue; }
             let ul = welt.Location(u);

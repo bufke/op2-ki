@@ -228,7 +228,7 @@ pub(super) fn wahlKolonie(welt: &mut dyn Welt, z: &Zustand, l: &Lage, b: i32, w:
     // Missionsmodus, Plymouth (PAR spinnen, Nutzer 2026-11-22: "fuege jetzt noch die Spinnen hinzu"): Spinnenfabrik -- nur sie
     // baut Spinnen (Spielregel); die Spinnen reparieren je Basis
     // (die Spinnenfabrik einer zweiten Basis zaehlt nicht -- sonst bekam die Hauptbasis nie Spinnen)
-    let afHaupt = welt.PlayerBuildingEnum(z.spieler, mapArachnidFactory).into_iter().filter(|&u| !super::super::zweitbasis::amPosten(welt, z, u)).count();
+    let afHaupt = welt.PlayerBuildingEnum(z.spieler, mapArachnidFactory).len();
     if PAR(z.spieler).spinnen >= 0.5 && !super::super::befehl::drehbuch(z) && !welt.IsEden(z.spieler) && afHaupt == 0
         && l.imBau[ix(mapArachnidFactory)] == 0 && geplant(welt, z, mapArachnidFactory) == 0 && kitMoeglich(welt, z, mapArachnidFactory) && bew > 60 {
         k[nk] = K { typ: mapArachnidFactory, wert: 55, text: "Spinnenfabrik der Mission" }; nk += 1;

@@ -93,7 +93,7 @@ pub(super) fn feindScannen(welt: &mut dyn Welt, z: &mut Zustand) -> FeindScan {
             let d2 = abstand2(welt, ux, uy, z.bx, z.by);
             if (d2 as f64) < par_.nahRadius * par_.nahRadius {
                 nah += w; nahN += 1;
-                let wk = ((uy - z.by) as f64).atan2((ux - z.bx) as f64);
+                let wk = libm::atan2((uy - z.by) as f64, (ux - z.bx) as f64);
                 z.angriffSektoren |= 1 << ((((wk / (3.14159265358979 / 4.0) + 0.5).floor() as i32) + 8) % 8);
             }
             if z.feindPosN < 16 { z.feindPosX[z.feindPosN as usize] = ux; z.feindPosY[z.feindPosN as usize] = uy; z.feindPosN += 1; }

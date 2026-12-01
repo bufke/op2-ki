@@ -64,7 +64,9 @@ pub fn achse(ux: f64, uy: f64) -> (f64, f64) {
 
 /// Wachturm (gebaut oder geplant) auf der Kachel?
 fn turmAuf(welt: &mut dyn Welt, z: &Zustand, x: i32, y: i32) -> bool {
-    for b in welt.PlayerBuildingEnum(z.spieler, mapGuardPost) {
+    // Tuerme aller Basen (die Zugaenge stehen in einer Liste je Spieler)
+    let alle = super::basiswelt::ohneSicht(|| welt.PlayerBuildingEnum(z.spieler, mapGuardPost));
+    for b in alle {
         let l = welt.Location(b);
         if edX(welt, z, l) == x && edY(welt, z, l) == y { return true; }
     }
@@ -497,7 +499,8 @@ pub fn festungEintragen(welt: &mut dyn Welt, z: &mut Zustand, ort: (i32, i32), m
 /// Fehlt noch ein Turm eines Zugangs oder der Festung (fuer den Anstoss im Missionsmodus)?
 pub fn zugangTurmFehlt(welt: &mut dyn Welt, z: &Zustand) -> bool {
     let alle: Vec<Zugang> = ZUGAENGE.with(|zz| zz.borrow()[sp(z)].clone());
-    alle.iter().any(|a| a.tuerme.iter().any(|&(x, y)| !turmAuf(welt, z, x, y)))
+    // nur die Zugaenge dieser Basis (die Tuerme einer zweiten Basis baut sie selbst, zugangTurmBei)
+    alle.iter().any(|a| a.tuerme.iter().any(|&(x, y)| super::zweitbasis::gruppeAm(z, x, y) == z.bau && !turmAuf(welt, z, x, y)))
 }
 
 /// Platz fuer einen Zugangs- oder Festungsturm: die Kachel bebaubar, kein Gebaeude, kein Plan, kein Fahrzeug darauf -- der Rand

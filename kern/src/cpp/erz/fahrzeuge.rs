@@ -1,22 +1,23 @@
 //! Fahrzeugproduktion: was die Fahrzeugfabrik baut (fahrzeugWahl, fahrzeuge), weitere Fabriken, sichere Gruppenwechsel.
 use super::*;
 use super::super::*;
-use super::{TECH_SELTENERZ, WERT_LYNX, GEBAEUDE, ix, exy};
+use super::{TECH_SELTENERZ, WERT_LYNX, GEBAEUDE, ix, exy, gekuerzterText};
+use std::borrow::Cow;
 
 
-pub(super) struct K { typ: i32, wert: i32, warum: &'static str }
+pub(super) struct K { typ: i32, wert: i32, warum: Cow<'static, str> }
 
 // Lambda `pruefe` aus fahrzeugWahl: was Seltenerz kostet, das gerade fehlt, kommt nicht in Frage.
-pub(super) fn fzPruefe(welt: &mut dyn Welt, z: &Zustand, l: &Lage, beste: &mut K, typ: i32, wert: i32, w: &'static str) {
+pub(super) fn fzPruefe(welt: &mut dyn Welt, z: &Zustand, l: &Lage, beste: &mut K, typ: i32, wert: i32, w: impl Into<Cow<'static, str>>) {
     if wert <= beste.wert { return; }
     if welt.GetRareOreCost(typ, z.spieler) > l.selten { return; }
-    *beste = K { typ, wert, warum: w };
+    *beste = K { typ, wert, warum: w.into() };
 }
 
 /// C++: int fahrzeugWahl(const Zustand& z, const Lage& l, const char** warum)  (op2_ki.hpp:3714)
 // Fahrzeuge nach Dringlichkeit: jeder Typ bekommt einen Wert aus offenen Aufgaben, gebaut wird der hoechste.
-pub fn fahrzeugWahl(welt: &mut dyn Welt, z: &Zustand, l: &Lage, warum: &mut &'static str) -> i32 {
-    let mut beste = K { typ: mapNone, wert: 0, warum: "" };
+pub fn fahrzeugWahl(welt: &mut dyn Welt, z: &Zustand, l: &Lage, warum: &mut Cow<'static, str>) -> i32 {
+    let mut beste = K { typ: mapNone, wert: 0, warum: Cow::Borrowed("") };
     let mut offen = 0;
     for i in 0..z.anzahlPlaetze as usize { if z.plaetze[i].zustand == P_FAHRT || z.plaetze[i].zustand == P_BAUT { offen += 1; } }
     // ConVecs
@@ -63,6 +64,10 @@ pub fn fahrzeugWahl(welt: &mut dyn Welt, z: &Zustand, l: &Lage, warum: &mut &'st
             fzPruefe(welt, z, l, &mut beste, mapRoboMiner, w, "Seltenerz-Mine fuer die Seltenerz-Schmelze");
         }
     }
+    // Basis ohne eigene Fabrik (automatische Zweitbasis): Lastwagen fuer ihre Routen, Robo-Miner fuer ihre Mine
+    if let Some(ty) = super::super::anmeldung::fahrzeugWunsch(welt, z) {
+        fzPruefe(welt, z, l, &mut beste, ty, 45, if ty == mapCargoTruck { "Lastwagen fuer die Routen der Zweitbasis" } else { "Robo-Miner fuer die Mine der Zweitbasis" });
+    }
     if l.fz[ix(mapRoboSurveyor)] == 0 && l.geb[ix(mapCommonOreMine)] < MAX_MINEN as i32 { fzPruefe(welt, z, l, &mut beste, mapRoboSurveyor, 15, "Baken vermessen"); }
     // Missionsmodus, Rolle Kolonie: ein zweiter Vermesser erkundet die Baken der Umgebung
     else if l.fz[ix(mapRoboSurveyor)] < 2 && super::super::modus::vh(z).erkunder { fzPruefe(welt, z, l, &mut beste, mapRoboSurveyor, 30, "Kolonie: zweiter Vermesser erkundet die Baken"); }
@@ -83,7 +88,7 @@ pub fn fahrzeugWahl(welt: &mut dyn Welt, z: &Zustand, l: &Lage, warum: &mut &'st
             }
             if mob > 0 && wert < 25 { wert = 25; }
             let ms = mobilSoll(welt, z, true);
-            let t = statischerText(&format!("Kampffahrzeug: Feind Wert {} (+{:.1} je 1000 Ticks), eigener {}, Soll {}, mobil {}/{}",
+            let t = gekuerzterText(format!("Kampffahrzeug: Feind Wert {} (+{:.1} je 1000 Ticks), eigener {}, Soll {}, mobil {}/{}",
                                             z.feindArmee, z.feindWachstum, z.eigeneArmee, z.sollArmee, z.eigeneMobil, ms));
             fzPruefe(welt, z, l, &mut beste, fz, wert, t);
         }
@@ -125,9 +130,9 @@ pub fn fahrzeugWahl(welt: &mut dyn Welt, z: &Zustand, l: &Lage, warum: &mut &'st
 }
 
 /// C++: int fahrzeugBedarf(const Zustand& z, const Lage& l, const char** warum)  (op2_ki.hpp:3807)
-pub fn fahrzeugBedarf(welt: &mut dyn Welt, z: &Zustand, l: &Lage, warum: &mut &'static str) -> i32 {
+pub fn fahrzeugBedarf(welt: &mut dyn Welt, z: &Zustand, l: &Lage, warum: &mut Cow<'static, str>) -> i32 {
     // Dringlichkeit des wichtigsten Fahrzeugs (fuer die Wirtschafts-Dringlichkeit, wenn die Fabrik fehlt)
-    let mut w: &'static str = "";
+    let mut w: Cow<'static, str> = Cow::Borrowed("");
     let typ = fahrzeugWahl(welt, z, l, &mut w);
     *warum = w;
     if typ == mapNone { return 0; }
@@ -199,7 +204,7 @@ pub fn fahrzeuge(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
         }
         z.fzTyp = 0;
     }
-    let mut warum: &'static str = "";
+    let mut warum: Cow<'static, str> = Cow::Borrowed("");
     let mut typ = fahrzeugWahl(welt, z, l, &mut warum);
     // Kampffahrzeuge baut die Fabrikgruppe fuer Wache und Sammelgruppe -- hier nur die Wirtschaftsfahrzeuge.
     if istKampfFz(welt, typ) { typ = mapNone; }
@@ -210,9 +215,9 @@ pub fn fahrzeuge(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     // Keine neuen Fahrzeuge noetig: Fabrik stilllegen (gibt 3 Arbeiter frei), bei Bedarf wieder einschalten.
     if z.fabrikStill == vf {
         if typ == mapNone && !super::super::anmeldung::kampfBedarf(z) && !zbWartet && !befohlen { return; }
-        if typ == mapNone && zbWartet { typ = mapConVec; warum = "ConVecs fuer die zweite Basis"; }   // nur zum Wecken
-        if typ == mapNone && befohlen && !super::super::anmeldung::kampfBedarf(z) { typ = mapLynx; warum = "Drehbuch: befohlene Fahrzeuge"; }   // nur zum Wecken
-        if typ == mapNone { typ = mapLynx; warum = "Kampfgruppen brauchen Fahrzeuge (Fabrikgruppe)"; }   // nur zum Wecken
+        if typ == mapNone && zbWartet { typ = mapConVec; warum = "ConVecs fuer die zweite Basis".into(); }   // nur zum Wecken
+        if typ == mapNone && befohlen && !super::super::anmeldung::kampfBedarf(z) { typ = mapLynx; warum = "Drehbuch: befohlene Fahrzeuge".into(); }   // nur zum Wecken
+        if typ == mapNone { typ = mapLynx; warum = "Kampfgruppen brauchen Fahrzeuge (Fabrikgruppe)".into(); }   // nur zum Wecken
         if !welt.IsBusy(vf) { z.fabrikStill = 0; return; }           // laeuft wieder -- naechster Schritt produziert
         let braucht = welt.GetWorkersRequired(mapVehicleFactory, z.spieler);
         if l.arbFrei < braucht {
@@ -231,14 +236,13 @@ pub fn fahrzeuge(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
         melde(welt, z, "arbeit", mapVehicleFactory, vx, vy, &txt);
         return;
     }
-    wirtschaftVorrang(welt, z, vf, typ, warum, t);
+    wirtschaftVorrang(welt, z, vf, typ, &warum, t);
     if welt.IsBusy(vf) || t < z.fzPauseBis { return; }
     if typ == mapNone {
         if super::super::anmeldung::kampfBedarf(z) || zbWartet || befohlen { return; }              // Fabrikgruppe soll Kampffahrzeuge bauen / zweite Basis
         // Nutzer 2026-11-20: nicht stilllegen, solange die mobile Armee unter ihrem Soll liegt -- auch bevor ein
         // Kampffahrzeug erforscht ist: stillgelegt gab sie ihre Arbeiter ab und bekam sie lange nicht zurueck
-        if !standardVolk(welt, l) && welt.GetCurAction(vf) == moDone && welt.HasWorkers(vf) && z.eigeneMobil >= mobilSoll(welt, z, true)
-            && !super::super::zweitbasis::gehoertBasis(z, vf) && !(super::super::modus::vh(z).basenGetrennt && super::super::zweitbasis::amPosten(welt, z, vf)) {
+        if !standardVolk(welt, l) && welt.GetCurAction(vf) == moDone && welt.HasWorkers(vf) && z.eigeneMobil >= mobilSoll(welt, z, true) {
             welt.DoIdle(vf);
             z.fabrikStill = vf;
             melde(welt, z, "arbeit", mapVehicleFactory, vx, vy, "Fahrzeugfabrik stillgelegt -- keine neuen Fahrzeuge noetig");
@@ -259,6 +263,17 @@ pub fn fahrzeuge(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
             let txt = format!("Erz {}/{}, Seltenerz {}/{} fuer {}", erzFrei, kosten, l.selten, kostenSelten, n);
             melde(welt, z, "warte", typ, vx, vy, &txt);
         }
+        return;
+    }
+    // Fabrik ohne Strom oder Arbeiter nimmt keinen Auftrag an: nicht jeden Takt neu bestellen (op2-ki#15 Nebenbefund, mp4_08
+    // Seed 1, P2 ab Tick ~100000: "Robo-Miner fuer die Mine der Zweitbasis" alle 20 Ticks), sondern in 500 Ticks erneut
+    if !welt.HasPower(vf) || !welt.HasWorkers(vf) {
+        if selten(welt, z, 29, 2000) {
+            let nm = name(welt, typ);
+            let txt = format!("Fahrzeugfabrik ohne {} -- {} wartet ({})", if welt.HasPower(vf) { "Arbeiter" } else { "Strom" }, nm, warum);
+            melde(welt, z, "warte", typ, vx, vy, &txt);
+        }
+        z.fzPauseBis = t + 500;
         return;
     }
     welt.DoProduce(vf, typ, waffe);

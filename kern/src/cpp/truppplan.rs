@@ -58,7 +58,7 @@ pub fn vorhersage(x: &[f32; D]) -> Option<[f32; 2]> {
         let mut y = [g[n - 2], g[n - 1]];
         for h in 0..PH {
             let mut a = g[PH * D + h]; for i in 0..D { a += g[h * D + i] * x[i]; }
-            let t = a.tanh(); y[0] += g[o + h] * t; y[1] += g[o + PH + h] * t;
+            let t = libm::tanhf(a); y[0] += g[o + h] * t; y[1] += g[o + PH + h] * t;
         }
         Some(y)
     })

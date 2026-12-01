@@ -57,7 +57,10 @@ pub fn zuruecksetzen_forschung() {
     TECH_INFO.with(|c| c.borrow_mut().clear());
     TECH_NR.with(|c| c.borrow_mut().clear());
     HAT_TECH.with(|c| *c.borrow_mut() = Default::default());
+    MINE.with(|c| c.set((-1, -1, false)));
 }
+// techVerteuert: "steht eine Seltenerz-Mine" je (Tick, Spieler) gemerkt
+thread_local! { static MINE: std::cell::Cell<(i32, i32, bool)> = const { std::cell::Cell::new((-1, -1, false)) }; }
 
 // Beschleunigung (nur Rust, Entscheidungen unveraendert): der Techbaum steht waehrend der Partie fest -- GetTechInfo einmal je
 // Index lesen; techID -> Index ueber eine Tabelle; "hat Spieler p Technik i" einmal je Tick und Spieler fragen.
@@ -106,7 +109,6 @@ pub fn laborTyp(welt: &mut dyn Welt, unitTyp: i32) -> i32 {
 // Technik, die Einheiten ploetzlich Seltenerz kosten laesst (z.B. 5317), erst forschen, wenn eine Seltenerz-Mine steht.
 pub fn techVerteuert(welt: &mut dyn Welt, z: &Zustand, id: i32) -> bool {
     // (Rust: "steht eine Seltenerz-Mine" einmal je Tick und Spieler -- die Vorhersage fragt das je Technik und Voraussetzung)
-    thread_local! { static MINE: std::cell::Cell<(i32, i32, bool)> = const { std::cell::Cell::new((-1, -1, false)) }; }
     let t = welt.Tick();
     let (mt, ms, mv) = MINE.with(|c| c.get());
     let mine = if mt == t && ms == z.spieler { mv } else {

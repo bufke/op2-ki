@@ -95,6 +95,17 @@ pub struct Parameter {
     pub zbArbeiter: f64,
     /// Zweitbasis: Erzueberschuss (Bilanz) verlangen (1) oder nicht (0) -- lernbar
     pub zbUeberschuss: f64,
+    /// Zweitbasis als Eintrag in `basen` (Basen als Instanzen, DOKU/basis-instanz.md): eigene Plaetze, Bauliste, Erzrouten,
+    /// Roehren in der Basis-Schleife; mit zbStruktur eigene BuildingGroup, sonst die der Startbasis (0 = aus: sie gehoert der Startbasis)
+    pub zbInstanz: f64,
+    /// Gruendungsplaner (op2-ki#7, Mehrbasen 1): neue Basen nach Nutzen gegen Kosten und Risiko statt der Sperren aus
+    /// bereit() (zbArmee, zbBedrohung, zbFeind, zbOffen, zbErz, zbArbeiter, zbUeberschuss) und ohne feste Zahl zbAnzahl (0 = aus: bisheriger Weg)
+    pub gruendung: f64,
+    /// Gruendungsplaner: Gewicht des Risikos (Verlustchance x Wert der Basis); Rollen setzen es (defensiv/Kolonie vorsichtig,
+    /// aggressiv mutig)
+    pub gpRisiko: f64,
+    /// Gruendungsplaner: hoechstens so viele Basen ausser der Startbasis (nur Obergrenze fuer Tests, hoechstens 7 = MAX_BASEN - 1)
+    pub gpAnzahl: f64,
     /// Kein Platz am Roehrenstutzen: freien Platz bis zu diesem Abstand nehmen und per Roehre anschliessen (0 = nie)
     pub platzFern: f64,
     /// Platz ohne Anschluss (neues Modell): Wertung je noetiger Roehrenkachel, in Abstand^2-Kacheln zur Basismitte
@@ -375,7 +386,7 @@ impl Default for Parameter {
             zbNutzen: 1.0,
             zbTuerme: 3.0,
             zbFabrik: 1.0,
-            zbStruktur: 0.0,
+            zbStruktur: 1.0,
             zbFeindAbstand: 1.2,
             engDringlichkeit: 60.0,
             engMauerBreite: 3.0,
@@ -387,6 +398,10 @@ impl Default for Parameter {
             zbErz: 1.0,
             zbArbeiter: 1.0,
             zbUeberschuss: 1.0,
+            zbInstanz: 1.0,
+            gruendung: 1.0,
+            gpRisiko: 1.0,
+            gpAnzahl: 7.0,
             platzFern: 12.0,
             roehreKachel: 20.0,
             vorplan: 1.0,

@@ -53,6 +53,18 @@ pub fn erz(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     bakenErfassen(welt, z, t);
     erzSonde(welt, z, p, t);
     if l.geb[ix(mapCommonOreMine)] < MAX_MINEN as i32 { mineAnlegen(welt, z, p, t); }
+    erzRouten(welt, z, p);
+}
+
+/// Nur die Routen halten (Bereichsstufe Halten, z. B. Aussenposten: seine Mine baut seine Bauliste): Seltenerz-Routen, dann
+/// Erzrouten -- dieselbe Reihenfolge wie seltenErz + erz
+pub fn nurRouten(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
+    if l.geb[ix(mapRareOreSmelter)] > 0 { super::selten::routenSelten(welt, z, z.spieler); }
+    erzRouten(welt, z, z.spieler);
+}
+
+/// Erzrouten: jede fertige Schmelze eine Mine, Lastwagen je Route
+pub(super) fn erzRouten(welt: &mut dyn Welt, z: &mut Zustand, p: i32) {
     // 3) Erzrouten: jede fertige Schmelze bekommt eine Mine, eine Mine versorgt bis zu 2 Schmelzen.
     //    Je Route eine MiningGroup mit zwei Lastwagen.
     let mut schmelzen: Vec<Id> = Vec::new();
@@ -443,9 +455,9 @@ pub(super) fn lastwagenZuteilen(welt: &mut dyn Welt, z: &mut Zustand, p: i32, gu
     if hat < soll {
         // die zur Mine vorgefahrenen zuerst, auch wenn sie noch fahren: ihr einziger Auftrag ist das Vorfahren, und bleiben
         // sie an der Mine haengen, waeren sie sonst fuer immer "beschaeftigt" (mp2_05: Route ohne Lastwagen, kein Erz)
-        let mut lkw = welt.PlayerVehicleEnum(p);
-        // Missionsmodus: der naechste Lastwagen zuerst (die zweite Basis baut ihre eigenen)
-        if super::super::modus::vh(z).basenGetrennt { let sl = welt.Location(z.schmelzeId[gu]); lkw.sort_by_key(|&u| { let ul = welt.Location(u); abstand2(welt, ul.x, ul.y, sl.x, sl.y) }); }
+        let mut lkw = lkwKandidaten(welt, z, p);
+        // Missionsmodus: der naechste Lastwagen zuerst (die zweite Basis baut ihre eigenen); ebenso die Zweitbasis mit geteilter Gruppe
+        if super::super::modus::vh(z).basenGetrennt || istZweit(z) { let sl = welt.Location(z.schmelzeId[gu]); lkw.sort_by_key(|&u| { let ul = welt.Location(u); abstand2(welt, ul.x, ul.y, sl.x, sl.y) }); }
         for &v in z.lkwVor.iter().rev() { if let Some(i) = lkw.iter().position(|&u| u == v && v != 0) { let x = lkw.remove(i); lkw.insert(0, x); } }
         for u in lkw {
             let vor = u != 0 && z.lkwVor.contains(&u);
@@ -460,6 +472,23 @@ pub(super) fn lastwagenZuteilen(welt: &mut dyn Welt, z: &mut Zustand, p: i32, gu
             break;
         }
     }
+}
+
+/// Lastwagen, die die gerade bearbeitete Basis fuer ihre Routen nehmen kann: die sie sieht. Die automatische Zweitbasis
+/// (geteilte Gruppe, BASIS_ZWEIT) baut keine Fahrzeuge -- sie nimmt freie des Spielers, die keiner Route einer anderen Basis
+/// gehoeren (die Startbasis baut die Lastwagen fuer alle Routen, ihre Lage zaehlt die Schmelzen und Minen aller Basen).
+pub fn lkwKandidaten(welt: &mut dyn Welt, z: &Zustand, p: i32) -> Vec<Id> {
+    if !istZweit(z) { return welt.PlayerVehicleEnum(p); }
+    let alle = super::super::basiswelt::ohneSicht(|| welt.PlayerVehicleEnum(p));
+    let a = basisNr(z);
+    let mut fremd: Vec<Id> = Vec::new();
+    for j in 0..anzahlBasen(z) {
+        if j == a { continue; }
+        let b = if j == 0 { &z.basen[a] } else { &z.basen[j] };
+        for i in 0..MAX_MINEN { if b.minenId[i] != 0 { fremd.extend(welt.GroupEnumerator(b.minenGruppe[i])); } }
+        for i in 0..2 { if b.seltenMineId[i] != 0 { fremd.extend(welt.GroupEnumerator(b.seltenGruppe[i])); } }
+    }
+    alle.into_iter().filter(|&u| welt.GetType(u) == mapCargoTruck && !fremd.contains(&u)).collect()
 }
 
 /// C++: bool seltenAktiv(const Zustand& z)  (op2_ki.hpp:3585)

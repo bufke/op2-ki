@@ -158,7 +158,9 @@ pub fn spur(welt: &mut dyn Welt, z: &Zustand, l: &Lage) {
     spurPlaetzeRoehren(welt, z, l, &mut p);
     p.roh("]}");
     p.schreiben(welt);
-    if std::env::var("OP2KI_ARMEE_SPUR").is_ok() { spurArmee(welt, z); }
+    // einmal je Thread lesen (wie OP2KI_PROFIL/OP2KI_KAMERA), nicht je Schritt -- Bufke, GitHub fefi-byte/op2-ki#2
+    thread_local! { static AN: bool = std::env::var("OP2KI_ARMEE_SPUR").is_ok(); }
+    if AN.with(|a| *a) { spurArmee(welt, z); }
 }
 
 /// Vorrat, Strom, Bevoelkerung, Ziel, Arbeit, DIRT

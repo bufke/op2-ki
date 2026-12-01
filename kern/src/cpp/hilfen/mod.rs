@@ -231,7 +231,7 @@ pub fn erhebe(welt: &mut dyn Welt, z: &Zustand, l: &mut Lage) {
             if t >= 0 && t < 128 && welt.GetCurAction(u) == moObjWait { l.imBau[t as usize] += 1; }   // im Bau (Lauf 13 gemessen: Aktion 6)
             if t == mapCommandCenter && l.cc == 0 { l.cc = u; }
             if t == mapStructureFactory {
-                if l.sf == 0 && !super::zweitbasis::gehoertBasis(z, u) { l.sf = u; }
+                if l.sf == 0 && !super::zweitbasis::nichtStart(&*welt, z, u) { l.sf = u; }
                 for bay in 0..6 {
                     let k = welt.GetFactoryCargo(u, bay);
                     if k > 0 && k < 128 { l.kitsImSpiel[k as usize] += 1; l.kitsFabrik += 1; }
@@ -240,7 +240,7 @@ pub fn erhebe(welt: &mut dyn Welt, z: &Zustand, l: &mut Lage) {
             // Missionsmodus: die Fahrzeugfabrik einer unabhaengigen zweiten Basis baut nur fuer sie
             // (auch bevor die Basis sie als ihre eintraegt: im Umkreis der Basis -- sonst rutschte sie kurz in die Liste der
             // Hauptbasis, in deren Fabrikgruppe, und die Hauptfabrik wurde als "weitere" stillgelegt)
-            let fremd = t == mapVehicleFactory && (super::zweitbasis::gehoertBasis(z, u) || (super::modus::vh(z).basenGetrennt && super::zweitbasis::amPosten(welt, z, u)));
+            let fremd = t == mapVehicleFactory && super::zweitbasis::nichtStart(&*welt, z, u);
             if t == mapVehicleFactory && l.vf == 0 && !fremd { l.vf = u; }
             if t == mapVehicleFactory && l.vfAnzahl < MAX_VF as i32 && !fremd { l.vfs[l.vfAnzahl as usize] = u; l.vfAnzahl += 1; }
             if t == mapVehicleFactory && welt.HasPower(u) && welt.HasWorkers(u) { l.vfLaeuft += 1; }
@@ -290,6 +290,27 @@ pub fn erhebe(welt: &mut dyn Welt, z: &Zustand, l: &mut Lage) {
         l.angeschlossen = angeschlossen;
         l.dirtAbdeckung = if angeschlossen > 0 { if dirt * 10 * 100 / angeschlossen > 100 { 100 } else { dirt * 10 * 100 / angeschlossen } } else { 100 };
     }
+}
+
+/// Lage je Basis (Basen als Instanzen, op2-ki#15): hat der Spieler eine automatische Zweitbasis als Eintrag in `z.basen`
+/// (BASIS_ZWEIT, PAR zbInstanz), zaehlt jede Basis in den Bereichen je Basis (Bau, Fahrzeuge, Reparatur, Erz, Kolonie, Roehren)
+/// nur ihre eigenen Gebaeude (`geb`, `imBau` durch ihre BasisWelt). Sonst zaehlte die Startbasis z. B. die Seltenerz-Schmelze
+/// der Zweitbasis mit, baute keine eigene und legte ihre Seltenerz-Mine an deren Bake (mp2_11 Seed 2). Spielerweit bleiben
+/// Lager, Arbeiter, Fahrzeuge, Bausaetze und die Fahrzeugfabriken (die der Zweitbasis baut fuer alle, Lage der Startbasis).
+/// None = keine getrennte Lage (nur eine Basis oder nur Aussenposten): die spielerweite gilt.
+pub fn lageJeBasis(welt: &mut dyn Welt, z: &Zustand, l: &Lage) -> Option<Lage> {
+    if !(1..anzahlBasen(z)).any(|j| z.basen[j].art == BASIS_ZWEIT && z.basen[j].gruendung == 1) { return None; }
+    let mut lb = l.clone();
+    lb.geb = [0; 128]; lb.imBau = [0; 128];
+    for &t in GEBAEUDE.iter() {
+        if t < 0 || t >= 128 { continue; }
+        if t == mapVehicleFactory { lb.geb[t as usize] = l.geb[t as usize]; lb.imBau[t as usize] = l.imBau[t as usize]; continue; }
+        for u in welt.PlayerBuildingEnum(z.spieler, t) {
+            lb.geb[t as usize] += 1;
+            if welt.GetCurAction(u) == moObjWait { lb.imBau[t as usize] += 1; }
+        }
+    }
+    Some(lb)
 }
 
 /// Befehlsprotokoll (nur Rust, Diagnose): mit OP2KI_BEFEHLE=<Datei> haengt jeder Fahrbefehl "Tick Befehl Einheit x y" an.

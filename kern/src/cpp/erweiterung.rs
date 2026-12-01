@@ -12,10 +12,13 @@ pub struct ErwGelaende { pub tick: i32, pub feind: (i32, i32), pub g: Option<Gel
 thread_local! {
     pub static GELAENDE: RefCell<[Option<ErwGelaende>; 8]> = RefCell::new(Default::default());
     static WELTBILD: RefCell<[bool; 8]> = const { RefCell::new([false; 8]) };
+    /// passMauern: schon aufgezeichnete Mauerstuecke
+    static GEMAUERT: RefCell<Vec<(i32, i32, i32)>> = const { RefCell::new(Vec::new()) };
 }
 pub fn zuruecksetzen_erweiterung() {
     GELAENDE.with(|g| *g.borrow_mut() = Default::default());
     WELTBILD.with(|w| *w.borrow_mut() = [false; 8]);
+    GEMAUERT.with(|g| g.borrow_mut().clear());
     super::zweitbasis::zuruecksetzen_zweitbasis();
     super::vorplan::zuruecksetzen_vorplan();
     super::gefecht::zuruecksetzen_gefecht();
@@ -64,7 +67,7 @@ pub fn engstelle(welt: &mut dyn Welt, z: &Zustand) -> Option<Engstelle> {
             // Wertung: Breite + halber Abstand vor der Kolonie (nah und schmal); die bisherige bleibt, solange die neue nicht
             // mindestens 15 % besser ist (sonst springt die Wache bei jeder Neuberechnung)
             let wert = |e: &Engstelle| e.breite as f64 + 0.5 * e.abstand as f64;
-            let mut eng = g.engstellen.iter().min_by(|a, b| wert(a).partial_cmp(&wert(b)).unwrap()).cloned();
+            let mut eng = g.engstellen.iter().min_by(|a, b| wert(a).partial_cmp(&wert(b)).unwrap_or(std::cmp::Ordering::Equal)).cloned();
             let alt = GELAENDE.with(|gg| gg.borrow()[sp].as_ref().and_then(|e| e.eng.clone()));
             if let (Some(n), Some(a)) = (eng.as_ref(), alt.as_ref()) {
                 if let Some(a2) = g.engstellen.iter().find(|e| (e.abstand - a.abstand).abs() <= 1) {
@@ -171,7 +174,6 @@ pub fn passMauern(welt: &mut dyn Welt, z: &mut Zustand) {
     let p = PAR(z.spieler);
     if p.gelaende <= 0.0 || p.engMauerBreite <= 0.0 || z.bauAn == 0 { return; }
     let Some(e) = engstelle(welt, z) else { return };
-    thread_local! { static GEMAUERT: RefCell<Vec<(i32, i32, i32)>> = const { RefCell::new(Vec::new()) }; }
     let mut tuerme: Vec<(i32, i32)> = Vec::new();
     for u in welt.PlayerBuildingEnum(z.spieler, mapGuardPost) {
         if welt.GetCurAction(u) == moObjWait { continue; }

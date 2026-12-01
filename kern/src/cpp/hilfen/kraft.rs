@@ -72,10 +72,12 @@ pub fn panzerWert(klasse: i32) -> i32 { PANZERWERT[klasse.clamp(0, 5) as usize] 
 /// Panzer laut Welt als Panzerwert (liefert eine Welt die Klasse 0..5, wird sie umgerechnet)
 pub fn panzerJetzt(welt: &mut dyn Welt, typ: i32, spieler: i32) -> i32 { let a = welt.GetArmor(typ, spieler); if a <= 5 { panzerWert(a) } else { a } }
 
+thread_local! { static MIX: std::cell::RefCell<[(i32, f64, f64); 8]> = const { std::cell::RefCell::new([(-1, 0.0, 0.0); 8]) }; }
+pub fn zuruecksetzen_kraft() { MIX.with(|m| *m.borrow_mut() = [(-1, 0.0, 0.0); 8]); }
+
 /// Mittlerer Erschuetterungs- und Durchschlagsschaden je Treffer der Kampfeinheiten und Wachtuerme aller Feinde von `spieler`
 /// (Schaden = Panzerwert x Erschuetterung / 256 + Durchschlag); ohne Einheiten die Grundwaffe der Feind-Fraktion. Je Tick gemerkt.
 pub fn feindMix(welt: &mut dyn Welt, spieler: i32) -> (f64, f64) {
-    thread_local! { static MIX: std::cell::RefCell<[(i32, f64, f64); 8]> = const { std::cell::RefCell::new([(-1, 0.0, 0.0); 8]) }; }
     let t = welt.Tick();
     let sp = (spieler.clamp(0, 7)) as usize;
     if let Some(m) = MIX.with(|c| { let a = c.borrow()[sp]; if a.0 == t { Some((a.1, a.2)) } else { None } }) { return m; }

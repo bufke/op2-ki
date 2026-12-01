@@ -3,3 +3,7 @@ name = "op2ki"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
+
+[dependencies]
+# tanh/sin/cos/atan2 plattformunabhaengig (nicht ueber die C-Mathebibliothek des Systems)
+libm = "0.2"

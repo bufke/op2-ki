@@ -5,6 +5,7 @@ use super::super::*;
 
 // Wegefeld je Spieler und Basis (Basis = z.aktiveBasis)
 thread_local! { static WEGE: std::cell::RefCell<[[Option<(i32, i32, std::rc::Rc<Vec<i32>>)>; MAX_BASEN]; 8]> = std::cell::RefCell::new(Default::default()); }
+pub fn zuruecksetzen_wege() { WEGE.with(|w| *w.borrow_mut() = Default::default()); }
 
 /// Wegabstand (8 Nachbarn, Gelaende) von der eigenen Basismitte, je Spieler alle 2000 Ticks neu; -1 = nicht erreichbar
 fn wegFeld(welt: &mut dyn Welt, z: &Zustand) -> std::rc::Rc<Vec<i32>> {
@@ -76,8 +77,10 @@ pub fn rechteckUm(welt: &mut dyn Welt, typ: i32, cx: i32, cy: i32) -> Rechteck {
 /// freihaelt (Bebauungsplan, Raumhafen), ergaenzt planung::hindernisse.
 pub fn hindernisseBasis(welt: &mut dyn Welt, z: &Zustand, out: &mut [Rechteck], max: i32) -> i32 {
     let mut n: i32 = 0;
+    // alle Gebaeude des Spielers, auch die anderer Basen (die Sicht der Basis haelt sie sonst fuer frei)
     for &t in GEBAEUDE.iter() {
-        for u in welt.PlayerBuildingEnum(z.spieler, t) {
+        let alle = super::super::basiswelt::ohneSicht(|| welt.PlayerBuildingEnum(z.spieler, t));
+        for u in alle {
             if n >= max { break; }
             let l = welt.Location(u);
             let (ex, ey) = (edX(welt, z, l), edY(welt, z, l));

@@ -20,6 +20,8 @@ mod zermuerben;
 mod marsch;
 mod pluendern;
 pub use pluendern::{pluendern, zugFortsetzen};
+/// Neue Partie im selben Thread (globale::zuruecksetzen): Marsch, Patrouille, Kamera
+pub fn zuruecksetzen_kampf() { marsch::zuruecksetzen_marsch(); fuehrung::zuruecksetzen_fuehrung(); kamera::zuruecksetzen_kamera(); }
 
 const GRUPPE_MAX: i32 = 32; // FREMD aus Zeile 3934
 const SCAN_TAKT: i32 = 200; // FREMD aus Zeile 979

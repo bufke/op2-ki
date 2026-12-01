@@ -47,7 +47,7 @@ pub fn dringlichkeit(welt: &mut dyn Welt, z: &Zustand, l: &Lage) -> Dringlichkei
         }
     }
     if hatGeb(welt, z, l, mapVehicleFactory) == 0 && kitMoeglich(welt, z, mapVehicleFactory) {
-        let mut w: &'static str = "";
+        let mut w: std::borrow::Cow<'static, str> = std::borrow::Cow::Borrowed("");
         let fb = fahrzeugBedarf(welt, z, l, &mut w);
         wir(&mut d, fb, "Fahrzeuge gebraucht, keine Fahrzeugfabrik");
     }

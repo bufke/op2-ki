@@ -26,10 +26,12 @@ pub trait Rolle {
     /// Gefechtsfuehrung, jeder AIProc-Aufruf (vor dem Takt)
     fn gefecht(&self, welt: &mut dyn Welt, z: &mut Zustand) { super::gefecht::fuehren(welt, z); }
     /// Bau: Bausaetze, Bauauftraege der BuildingGroup
+    /// Stufe Halten (Aussenposten): nur die Gruppe, ihre Plaetze und die Bauliste der Basis, keine Startbausaetze
     fn bau(&self, welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
-        super::bau::vorratPruefen(welt, z);   // Bausaetze zu Spielbeginn? vor dem ersten Bauauftrag
+        let voll = stufenAktiv(z).bau == Stufe::Voll;
+        if voll { super::bau::vorratPruefen(welt, z); }   // Bausaetze zu Spielbeginn? vor dem ersten Bauauftrag
         hinweis(welt, z, "ki::bauGruppe"); bauGruppe(welt, z, l);
-        hinweis(welt, z, "ki::vorrat"); super::bau::vorratAufbauen(welt, z);   // Bausaetze, die schon in den Buchten liegen
+        if voll { hinweis(welt, z, "ki::vorrat"); super::bau::vorratAufbauen(welt, z); }   // Bausaetze, die schon in den Buchten liegen
     }
     /// Personal: Arbeiter-Rangliste, Leerlauf
     fn personal(&self, welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i32) {
@@ -63,7 +65,9 @@ pub trait Rolle {
         hinweis(welt, z, "ki::reparatur"); reparatur(welt, z, l);          // beschaedigte Gebaeude reparieren
     }
     /// Erz: Seltenerz, Minen, Routen, Lastwagen
+    /// Stufe Halten (Aussenposten): nur die Routen, seine Mine baut seine Bauliste
     fn erz(&self, welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
+        if stufenAktiv(z).erz == Stufe::Halten { hinweis(welt, z, "ki::erzRouten"); super::erz::nurRouten(welt, z, l); return; }
         hinweis(welt, z, "ki::seltenErz"); seltenErz(welt, z, l);          // vor erz(): reserviert den Robo-Miner fuer Seltenerz
         hinweis(welt, z, "ki::erz"); erz(welt, z, l);
     }
@@ -79,12 +83,13 @@ pub trait Rolle {
     /// Roehren: Anschluss ueber die BuildingGroup, Roehrenachsen der Bezirke
     fn roehren(&self, welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
         hinweis(welt, z, "ki::anschluss"); anschluss(welt, z, l);
-        super::bezirke::roehrenSchritt(welt, z);   // Missionsmodus (PAR bezirke)
+        if stufenAktiv(z).roehren == Stufe::Voll { super::bezirke::roehrenSchritt(welt, z); }   // Missionsmodus (PAR bezirke); Aussenposten: nur Anschluesse
     }
     /// Sonderbauten: Raumhafen-Festung, Spinnen je Basis (Missionsmodus)
     fn sonderbauten(&self, welt: &mut dyn Welt, z: &mut Zustand) {
         if !super::befehl::drehbuch(z) { super::bezirke::festungSchritt(welt, z); }
-        if !super::befehl::drehbuch(z) { super::zweitbasis::spinnenSchritt(welt, z); }
+        // Spinnen fuer alle Basen verteilen: sieht alle Spinnen und Spinnenfabriken des Spielers
+        if !super::befehl::drehbuch(z) { super::basiswelt::ohneSicht(|| super::zweitbasis::spinnenSchritt(welt, z)); }
     }
     /// Forschung: Vorhersage, Laborbedarf, Selbstpruefung, Themen, Ausbildung, Wissenschaftler
     fn forschung(&self, welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
@@ -112,6 +117,7 @@ impl Rolle for Angreifer {
     fn werte(&self, q: &mut Parameter) {
         q.ueberlegenheit *= 0.85; q.ueberlegMin = q.ueberlegMin.min(0.85); q.zermuerbAbstand *= 0.5; q.turmAnteil *= 0.6;
         q.angriffMarge = q.angriffMarge.min(-0.05);   // Zermuerben auch bei leicht negativer Bilanz
+        q.gpRisiko *= 0.6;                             // Gruendungsplaner (op2-ki#7): mutig
     }
 }
 
@@ -120,7 +126,8 @@ pub struct Verteidiger;
 impl Rolle for Verteidiger {
     fn name(&self) -> &'static str { "defensiv" }
     // der Turmanteil bleibt, damit fuer den Gegenstoss Fahrzeuge da sind
-    fn werte(&self, q: &mut Parameter) { if q.gelaende <= 0.0 { q.gelaende = 1.0; } q.engTuerme = q.engTuerme.max(4.0); }
+    // Gruendungsplaner (op2-ki#7): vorsichtig
+    fn werte(&self, q: &mut Parameter) { if q.gelaende <= 0.0 { q.gelaende = 1.0; } q.engTuerme = q.engTuerme.max(4.0); q.gpRisiko *= 1.5; }
     fn eigeneAngriffe(&self, z: &Zustand, t: i32) -> bool { super::modus::gegenstoss(z, t) }
     fn gegenstoss(&self) -> bool { true }
 }
@@ -133,6 +140,8 @@ impl Rolle for Kolonist {
     fn werte(&self, q: &mut Parameter) {
         q.zweitbasis = q.zweitbasis.max(1.0); q.zbArmee = q.zbArmee.min(0.5); q.zbAnzahl = q.zbAnzahl.max(2.0);
         q.zbUeberschuss = 0.0; q.zbOffen = q.zbOffen.max(2.0); q.zbErz *= 0.5;
+        // Gruendungsplaner (op2-ki#7): vorsichtig im Ort (Risiko 1,5), aber Ausbau zaehlt mehr als die Armee (Schwelle 0,75)
+        q.gpRisiko *= 1.5; if q.gruendung >= 0.5 { q.zbNutzen *= 0.75; }
     }
     fn verhalten(&self, v: &mut Verhalten) { v.erkunder = true; }
     fn eigeneAngriffe(&self, _z: &Zustand, _t: i32) -> bool { false }

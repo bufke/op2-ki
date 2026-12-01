@@ -27,7 +27,7 @@ thread_local! {
 }
 pub fn ausgesetzt() -> bool { AUSSETZEN.with(|a| a.get()) }
 pub fn aussetzen(an: bool) { AUSSETZEN.with(|a| a.set(an)); }
-pub fn zuruecksetzen_vorplan() { PLAN.with(|p| *p.borrow_mut() = Default::default()); }
+pub fn zuruecksetzen_vorplan() { PLAN.with(|p| *p.borrow_mut() = Default::default()); AUSSETZEN.with(|a| a.set(false)); }
 
 pub fn an(z: &Zustand) -> bool { PAR(z.spieler).vorplan >= 0.5 }
 

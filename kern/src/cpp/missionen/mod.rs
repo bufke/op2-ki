@@ -91,7 +91,9 @@ fn zuteilen(welt: &mut dyn Welt, z: &mut Zustand, t: i32, ks: &[Kandidat]) {
     let max = PAR(z.spieler).missionMax.max(1.0) as usize;
     let mut reihe: Vec<&Kandidat> = ks.iter().filter(|k| k.netto > 0.0).collect();
     reihe.sort_by(|a, b| (b.netto / b.soll.max(5) as f64).partial_cmp(&(a.netto / a.soll.max(5) as f64)).unwrap_or(std::cmp::Ordering::Equal));
-    if std::env::var("OP2KI_MISSION_SPUR").is_ok() {
+    // einmal je Thread lesen (wie OP2KI_PROFIL/OP2KI_KAMERA), nicht je Schritt -- Bufke, GitHub fefi-byte/op2-ki#2
+    thread_local! { static AN: bool = std::env::var("OP2KI_MISSION_SPUR").is_ok(); }
+    if AN.with(|a| *a) {
         let pool = z.missPool; let (pkw, _, _, pn) = gruppenLage(welt, z, pool);
         let txt: Vec<String> = reihe.iter().take(6).map(|k| format!("{} {},{} netto {:.0} soll {}", artName(k.art), k.x, k.y, k.netto, k.soll)).collect();
         melde(welt, z, "diagnose", mapNone, 0, 0, &format!("Missionswahl: {} Kandidaten ({} insgesamt), Pool {} Fahrzeuge / Kampfkraft {}, aktiv {}: {}", reihe.len(), ks.len(), pn, pkw, aktiv(z), txt.join(" | ")));

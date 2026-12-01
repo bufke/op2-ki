@@ -55,25 +55,52 @@ pub struct Zb {
     /// eigene Wache (FightGroup) aus der eigenen Fahrzeugfabrik, letzter Auftrag
     pub wache: Gruppe,
     pub wacheSeit: i32,
+    /// Groesse 4: ihr Eintrag in `z.basen` (Basen als Instanzen, 0 = keiner) und der naechste Schritt ihrer Bauliste
+    pub nr: usize,
+    pub bauNaechste: i32,
+    /// befohlene Basis: Auftragsnummer N der Mission (modus::setzePosten, status 200+N; 0 = keine)
+    pub auftrag: i32,
 }
 
-/// Umkreis (Kacheln) einer unabhaengigen Basis: Auftraege darin baut ihre eigene BuildingGroup
+/// Umkreis (Kacheln) einer unabhaengigen Basis: was sie selbst baut und zaehlt
 pub const BASIS_UMKREIS: i32 = 30;
+/// Ihr Gebiet bis zum Rand (gebietAuto: Zugaenge bis 16 Kacheln hinter der Bebauung): Einheiten darin gehoeren ihr
+/// (Zuordnung::gebiet), Mauern darin baut ihre Gruppe (gruppeAm)
+pub const GEBIET_UMKREIS: i32 = BASIS_UMKREIS + 16;
 
-/// Missionsmodus, unabhaengige zweite Basis: die BuildingGroup fuer einen Auftrag bei (x, y) -- die eigene Gruppe der Basis,
-/// in deren Umkreis er liegt (sobald sie selbststaendig ist), sonst die der Hauptbasis. Ohne solche Basis immer z.bau.
+/// Die BuildingGroup fuer einen Auftrag bei (x, y): die Gruppe der Basis, in deren Gebiet er liegt (unabhaengige zweite Basis
+/// ab Phase 1), sonst die der Startbasis -- gleich welche Basis gerade im Zustand steht. Nur noch fuer Auftraege, die eine Basis
+/// fuer eine andere aufzeichnet (Mauern an den Zugaengen aller Basen, mauer.rs) und die Gruendung; sonst baut jede Basis
+/// mit ihrer eigenen Gruppe (z.bau).
+/// Die automatische Zweitbasis mit eigener Gruppe (zweitGruppe, op2-ki#15 Teil 5) bekommt die Auftraege, die naeher an ihr als
+/// an der Startbasis liegen (Umkreis BASIS_UMKREIS, wie Zuordnung::naechsteZweit); mit geteilter Gruppe ist es ohnehin die der
+/// Startbasis.
 pub fn gruppeAm(z: &Zustand, x: i32, y: i32) -> Id {
     for k in 0..MAX_ZB {
         let s = zb(z.spieler, k);
-        // bis zum Rand ihres Gebiets (gebietAuto: Zugaenge bis 16 Kacheln hinter der Bebauung)
-        let r = BASIS_UMKREIS + 16;
-        if s.groesse == 4 && s.phase >= 1 && s.gruppe != 0 && (x - s.x).pow(2) + (y - s.y).pow(2) <= r * r { return s.gruppe; }
+        let r = GEBIET_UMKREIS;
+        if s.groesse == 4 && s.phase >= 1 && (x - s.x).pow(2) + (y - s.y).pow(2) <= r * r {
+            let g = if s.nr > 0 { basisGruppe(z, s.nr) } else { s.gruppe };
+            if g != 0 { return g; }
+        }
     }
-    z.bau
+    let a0 = basisNr(z);
+    let (sx, sy) = if a0 == 0 { (z.bx, z.by) } else { (z.basen[a0].bx, z.basen[a0].by) };
+    let d0 = (x - sx).pow(2) + (y - sy).pow(2);
+    let mut best: Option<(i32, Id)> = None;
+    for k in 0..MAX_ZB {
+        let s = zb(z.spieler, k);
+        if s.groesse != 0 || s.gruppe == 0 || s.nr == 0 || s.nr >= MAX_BASEN { continue; }
+        let d = (x - s.x).pow(2) + (y - s.y).pow(2);
+        if d > BASIS_UMKREIS * BASIS_UMKREIS || d >= d0 || best.is_some_and(|(b, _)| b <= d) { continue; }
+        let g = basisGruppe(z, s.nr);
+        if g != 0 { best = Some((d, g)); }
+    }
+    best.map(|(_, g)| g).unwrap_or_else(|| basisGruppe(z, 0))
 }
 
 /// Zuordnung Einheit -> Basis (Basen als Instanzen, Schritt 6.3, DOKU/basis-instanz.md): Basis 0 ist die Startbasis,
-/// Basis k+1 die unabhaengige zweite Basis k (Missionsmodus, Aussenposten Groesse 4). Eine Momentaufnahme der Zweitbasen
+/// die unabhaengige zweite Basis k (Missionsmodus, Aussenposten Groesse 4) hat ihren Eintrag `nr` in `z.basen`. Eine Momentaufnahme der Zweitbasen
 /// eines Spielers; daraus lesen die Sicht einer Basis (basiswelt.rs, `Sicht::Basis`) und die spielerweiten Bereiche
 /// (Lage, Personal, Kampf), wem eine Einheit gehoert. Automatische Zweitbasen (Groesse 0) laufen noch ueber die Bereiche
 /// der Startbasis und gehoeren ihr (bis 6.4).
@@ -83,8 +110,14 @@ pub struct Zuordnung {
     /// Versatz Engine -> Editor-Kacheln (wie edX/edY)
     ux: i32,
     uy: i32,
+    /// Mitte der Startbasis (Editor-Kacheln)
+    sx: i32,
+    sy: i32,
     posten: [Option<Posten>; MAX_ZB],
 }
+
+/// Hoechstens so viele Lastwagen je Zweitbasis in der Zuordnung (ihre Erz- und Seltenerz-Routen)
+const ZWEIT_LKW: usize = 24;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Posten {
@@ -94,67 +127,117 @@ struct Posten {
     gebiet: bool,
     /// eigene Einheiten: Strukturfabrik, Fahrzeugfabrik, Earthworker, Robo-Miner, Spinne, zwei ConVecs
     eigene: [Id; 7],
-    /// bestellt, noch nicht zugeordnet: ConVec/Earthworker mit hoeherer Nummer als beim Auftrag (0 = keiner offen)
-    cvWarte: [i32; 2],
-    ewWarte: i32,
+    /// bestellt, noch nicht zugeordnet: Auftrag offen fuer ConVec 1/2, Earthworker (neu ist, was nicht im Bestand beim
+    /// Auftrag war, `bestandNeu`)
+    cvWarte: [bool; 2],
+    ewWarte: bool,
+    k: usize,
+    /// ihr Eintrag in z.basen
+    nr: usize,
+    /// automatische Zweitbasis (BASIS_ZWEIT, PAR zbInstanz): ihr gehoeren die Gebaeude, die naeher an ihr als an der Startbasis
+    /// stehen (BASIS_UMKREIS), und die Lastwagen ihrer Routen (`lkw`, mitLkw); alle anderen Fahrzeuge bleiben bei der Startbasis
+    zweit: bool,
+    lkw: [Id; ZWEIT_LKW],
 }
 
 impl Zuordnung {
     /// Momentaufnahme fuer den Spieler von `z`
     pub fn von(z: &Zustand) -> Zuordnung {
-        let mut a = Zuordnung { spieler: z.spieler, ux: z.ux, uy: z.uy, ..Zuordnung::default() };
+        let a0 = basisNr(z);
+        let (sx, sy) = if a0 == 0 { (z.bx, z.by) } else { (z.basen[a0].bx, z.basen[a0].by) };
+        let mut a = Zuordnung { spieler: z.spieler, ux: z.ux, uy: z.uy, sx, sy, ..Zuordnung::default() };
         for k in 0..MAX_ZB {
             let s = zb(z.spieler, k);
+            if s.nr == 0 || s.nr >= MAX_BASEN { continue; }
+            if s.groesse == 0 {
+                let b = &z.basen[s.nr];
+                if s.phase >= 1 && b.art == BASIS_ZWEIT && b.gruendung == 1 {
+                    // mit eigener Gruppe (zweitGruppe): ihre Strukturfabrik, ihr ConVec und Earthworker, auch bestellte
+                    let eg = s.gruppe != 0;
+                    a.posten[k] = Some(Posten { x: s.x, y: s.y, k, nr: s.nr, zweit: true,
+                        eigene: if eg { [s.sf, 0, s.ew, 0, 0, s.cv[0], 0] } else { [0; 7] },
+                        cvWarte: [eg && s.cv[0] == 0 && s.cvWarte[0] > 0, false],
+                        ewWarte: eg && s.ew == 0 && s.ewWarte > 0,
+                        ..Posten::default() });
+                }
+                continue;
+            }
             if s.groesse != 4 { continue; }
             a.posten[k] = Some(Posten {
                 x: s.x, y: s.y, gebiet: s.phase >= 2,
                 eigene: [s.sf, s.vf, s.ew, s.rm, s.spinne, s.cv[0], s.cv[1]],
-                cvWarte: [0, 1].map(|j| if s.cv[j] == 0 { s.cvWarte[j] } else { 0 }),
-                ewWarte: if s.ew == 0 { s.ewWarte } else { 0 },
+                cvWarte: [0, 1].map(|j| s.cv[j] == 0 && s.cvWarte[j] > 0),
+                ewWarte: s.ew == 0 && s.ewWarte > 0,
+                k, nr: s.nr, ..Posten::default()
             });
         }
         a
     }
+    /// Dazu die Lastwagen der Routen jeder automatischen Zweitbasis (ihre Erz- und Seltenerz-Gruppen)
+    pub fn mitLkw(mut self, welt: &dyn Welt, z: &Zustand) -> Zuordnung {
+        let a0 = basisNr(z);
+        for p in self.posten.iter_mut().flatten() {
+            if !p.zweit { continue; }
+            let (mi, mg, si, sg) = if p.nr == a0 { (z.minenId, z.minenGruppe, z.seltenMineId, z.seltenGruppe) }
+                else { let b = &z.basen[p.nr]; (b.minenId, b.minenGruppe, b.seltenMineId, b.seltenGruppe) };
+            let mut n = 0;
+            let gruppen: Vec<Gruppe> = (0..4).filter(|&i| mi[i] != 0).map(|i| mg[i]).chain((0..2).filter(|&i| si[i] != 0).map(|i| sg[i])).collect();
+            for g in gruppen { for u in welt.GroupEnumerator(g) { if n < ZWEIT_LKW && u != 0 && !p.lkw[..n].contains(&u) { p.lkw[n] = u; n += 1; } } }
+        }
+        self
+    }
     fn alle(&self) -> impl Iterator<Item = (usize, &Posten)> { self.posten.iter().enumerate().filter_map(|(k, p)| p.as_ref().map(|p| (k, p))) }
-    /// Zweitbasis, der die Einheit ausdruecklich gehoert (ihre eigenen Einheiten)
+    /// Zweitbasis, der die Einheit ausdruecklich gehoert (ihre eigenen Einheiten; bei der automatischen Zweitbasis die
+    /// Lastwagen ihrer Routen)
     pub fn eigen(&self, u: Id) -> Option<usize> {
         if u == 0 { return None; }
-        self.alle().find(|(_, p)| p.eigene.contains(&u)).map(|(k, _)| k)
+        self.alle().find(|(_, p)| p.eigene.contains(&u) || (p.zweit && p.lkw.contains(&u))).map(|(k, _)| k)
     }
     /// Zweitbasis, fuer die die Einheit (Typ `ty`) bestellt ist, aber noch nicht zugeordnet
     pub fn bestellt(&self, ty: i32, u: Id) -> Option<usize> {
-        self.alle().find(|(_, p)| (ty == mapConVec && p.cvWarte.iter().any(|&w| w > 0 && u > w)) || (ty == mapEarthworker && p.ewWarte > 0 && u > p.ewWarte)).map(|(k, _)| k)
+        let sp = self.spieler;
+        self.alle().find(|(_, p)| (ty == mapConVec && (0..2).any(|j| p.cvWarte[j] && bestandNeu(sp, p.k, j, u)))
+            || (ty == mapEarthworker && p.ewWarte && bestandNeu(sp, p.k, 2, u))).map(|(k, _)| k)
     }
-    /// Zweitbasis, in deren Umkreis (BASIS_UMKREIS) die Editor-Kachel liegt (ab dem Konvoi)
+    /// Zweitbasis, in deren Gebiet (GEBIET_UMKREIS) die Editor-Kachel liegt (Aussenposten ab dem Konvoi)
     pub fn gebiet(&self, x: i32, y: i32) -> Option<usize> {
-        self.alle().find(|(_, p)| p.gebiet && (x - p.x).pow(2) + (y - p.y).pow(2) <= BASIS_UMKREIS * BASIS_UMKREIS).map(|(k, _)| k)
+        self.alle().find(|(_, p)| p.gebiet && (x - p.x).pow(2) + (y - p.y).pow(2) <= GEBIET_UMKREIS * GEBIET_UMKREIS).map(|(k, _)| k)
     }
-    /// Zweitbasis, in deren Umkreis die Einheit steht
-    pub fn gebietVon(&self, welt: &dyn Welt, u: Id) -> Option<usize> {
-        if self.posten.iter().all(|p| p.is_none()) { return None; }
-        let lo = welt.Location(u);
-        self.gebiet(lo.x - self.ux, lo.y - self.uy)
+    /// Automatische Zweitbasis, der ein Gebaeude an der Editor-Kachel gehoert: die naechste im Umkreis BASIS_UMKREIS, wenn sie
+    /// naeher liegt als die Startbasis
+    pub fn naechsteZweit(&self, x: i32, y: i32) -> Option<usize> {
+        let d0 = (x - self.sx).pow(2) + (y - self.sy).pow(2);
+        self.alle().filter(|(_, p)| p.zweit).map(|(k, p)| (k, (x - p.x).pow(2) + (y - p.y).pow(2)))
+            .filter(|&(_, d)| d <= BASIS_UMKREIS * BASIS_UMKREIS && d < d0).min_by_key(|&(_, d)| d).map(|(k, _)| k)
     }
-    /// Die Basis der Einheit: 0 = Startbasis, k+1 = zweite Basis k (eigene, bestellte, dann die im Umkreis)
+    /// Die Basis der Einheit (Eintrag in z.basen): 0 = Startbasis, sonst die zweite Basis, der sie gehoert (eigene, bestellte,
+    /// dann die in ihrem Gebiet; Gebaeude der automatischen Zweitbasis nach der naechsten Mitte)
     pub fn basisVon(&self, welt: &dyn Welt, u: Id) -> usize {
         if self.posten.iter().all(|p| p.is_none()) { return 0; }
-        self.eigen(u).or_else(|| self.bestellt(welt.GetType(u), u)).or_else(|| self.gebietVon(welt, u)).map(|k| k + 1).unwrap_or(0)
+        let k = self.eigen(u).or_else(|| self.bestellt(welt.GetType(u), u)).or_else(|| {
+            let lo = welt.Location(u);
+            let (x, y) = (lo.x - self.ux, lo.y - self.uy);
+            self.gebiet(x, y).or_else(|| if welt.IsBuilding(u) { self.naechsteZweit(x, y) } else { None })
+        });
+        k.and_then(|k| self.posten[k].map(|p| p.nr)).unwrap_or(0)
     }
 }
 
-/// Fuer eine unabhaengige Basis bestellt, aber noch nicht zugeordnet (ConVec oder Earthworker mit hoeherer Nummer als beim
-/// Auftrag): die Hauptbasis nimmt sie nicht in ihre Gruppe. Einheiten aus der Gruppe der Hauptbasis zu holen liess das
-/// Original abstuerzen (0x42A13F im Gruppenbefehl, cm03 zweimal beim Bau-ConVec der Gruppe) -- die Basis baut ihre eigenen.
-pub fn reserviert(welt: &mut dyn Welt, z: &Zustand, u: Id) -> bool {
-    let ty = welt.GetType(u);
-    Zuordnung::von(z).bestellt(ty, u).is_some()
+/// Gehoert die Einheit nicht der Startbasis (Zuordnung::basisVon)? Fuer die spielerweiten Bereiche, die alle Einheiten sehen
+/// (Lage, Personal, Kampf): die Fabriken einer zweiten Basis bauen nur fuer sie, ihre Gebaeude legt die Rangliste nicht still,
+/// ihre Wache nimmt die Kampffuehrung nicht als Streuner auf. Die Bereiche je Basis brauchen das nicht: sie sehen nur ihre
+/// Einheiten (basiswelt.rs). Bestellte ConVecs/Earthworker nimmt keine andere Gruppe auf -- Einheiten aus einer Gruppe zu
+/// holen liess das Original abstuerzen (0x42A13F im Gruppenbefehl).
+/// Die automatische Zweitbasis (BASIS_ZWEIT) zaehlt hier nicht: ihre Fahrzeugfabrik baut wie bisher fuer alle (Lage, Fabrikgruppe),
+/// ihre Gebaeude stehen in derselben Rangliste wie die der Startbasis.
+pub fn nichtStart(welt: &dyn Welt, z: &Zustand, u: Id) -> bool {
+    let k = Zuordnung::von(z).basisVon(welt, u);
+    k != 0 && z.basen[k.min(MAX_BASEN - 1)].art == BASIS_POSTEN
 }
 
-/// Steht die Einheit im Umkreis einer unabhaengigen Basis (ab dem Konvoi)? Ihre Strukturfabrik nimmt die Hauptbasis nie auf,
-/// auch nicht kurz, bevor die Basis sie zuordnet.
-pub fn amPosten(welt: &mut dyn Welt, z: &Zustand, u: Id) -> bool {
-    let lo = welt.Location(u); let (x, y) = (edX(welt, z, lo), edY(welt, z, lo));
-    Zuordnung::von(z).gebiet(x, y).is_some()
+/// Baut die automatische Zweitbasis `zweit` (Platz + 1, Basis.zweit) mit eigener BuildingGroup (zweitGruppe)?
+pub fn eigeneGruppe(sp: i32, zweit: i32) -> bool {
+    zweit > 0 && (zweit as usize) <= MAX_ZB && { let s = zb(sp, (zweit - 1) as usize); s.groesse == 0 && s.gruppe != 0 }
 }
 
 /// Gehoert die Einheit einer unabhaengigen Basis? Dann nimmt die Hauptbasis sie nicht in ihre Gruppe und nutzt sie nicht.
@@ -162,20 +245,41 @@ pub fn gehoertBasis(z: &Zustand, u: Id) -> bool {
     Zuordnung::von(z).eigen(u).is_some()
 }
 
-/// Hoechstzahl Zweitbasen je Spieler (PAR zbAnzahl wird darauf begrenzt)
-pub const MAX_ZB: usize = 4;
+/// Hoechstzahl Zweitbasen je Spieler: MAX_BASEN ohne die Startbasis (Gruendungsplaner, PAR gpAnzahl wird darauf begrenzt)
+pub const MAX_ZB: usize = 7;
+/// Ohne Gruendungsplaner (PAR gruendung = 0) wie bisher hoechstens 4 (PAR zbAnzahl wird darauf begrenzt)
+pub const MAX_ZB_ALT: usize = 4;
 
 thread_local! {
     pub static ZB: RefCell<[[Zb; MAX_ZB]; 8]> = RefCell::new([[Zb::default(); MAX_ZB]; 8]);
     /// Bakenfelder ohne Platz fuer die Kommandozentrale: (Bake, gesperrt bis Tick) je Spieler
     static SPERRE: RefCell<[Vec<(Id, i32)>; 8]> = RefCell::new(Default::default());
+    /// Fahrzeuge des Spielers beim Auftrag fuer ConVec 1, ConVec 2, Earthworker einer Zweitbasis (je Spieler und Platz)
+    static BESTAND: RefCell<[[[Vec<Id>; 3]; MAX_ZB]; 8]> = RefCell::new(Default::default());
 }
-pub fn zuruecksetzen_zweitbasis() { ZB.with(|z| *z.borrow_mut() = [[Zb::default(); MAX_ZB]; 8]); SPERRE.with(|s| *s.borrow_mut() = Default::default()); }
+pub fn zuruecksetzen_zweitbasis() { super::gruendung::zuruecksetzen_gruendung(); ZB.with(|z| *z.borrow_mut() = [[Zb::default(); MAX_ZB]; 8]); SPERRE.with(|s| *s.borrow_mut() = Default::default()); BESTAND.with(|b| *b.borrow_mut() = Default::default()); KONVOI.with(|k| *k.borrow_mut() = Default::default()); }
+
+/// Bestand beim Auftrag merken (j: 0/1 ConVec, 2 Earthworker). Neu bestellt ist, was danach auftaucht -- nicht "hoehere
+/// Einheitennummer": die Sim vergibt freie Nummern neu (cm03 mit Testposten: der bestellte ConVec bekam Nummer 18, die
+/// Hauptbasis nahm ihn, der Aussenposten bestellte 300 000 Ticks lang neue).
+fn bestandMerken(welt: &mut dyn Welt, sp: i32, k: usize, j: usize) {
+    // alle Fahrzeuge des Spielers, auch wenn eine Basis mit ihrer Sicht bestellt (zweitGruppe)
+    let v = super::basiswelt::ohneSicht(|| welt.PlayerVehicleEnum(sp));
+    BESTAND.with(|b| b.borrow_mut()[(sp & 7) as usize][k][j] = v);
+}
+/// Gab es die Einheit beim Auftrag j der Zweitbasis k noch nicht?
+fn bestandNeu(sp: i32, k: usize, j: usize, u: Id) -> bool { BESTAND.with(|b| !b.borrow()[(sp & 7) as usize][k][j].contains(&u)) }
 pub fn zb(sp: i32, k: usize) -> Zb { ZB.with(|z| z.borrow()[(sp & 7) as usize][k]) }
 fn setze(sp: i32, k: usize, v: Zb) { ZB.with(|z| z.borrow_mut()[(sp & 7) as usize][k] = v); }
 
 /// Gebaeude ueber die BuildingGroup an der Zweitbasis aufzeichnen: Platz mit den Regeln von platzWaehlen, aber um (sx, sy).
 fn aufzeichnenBei(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, sx: i32, sy: i32, warum: &str) -> bool {
+    aufzeichnenIm(welt, z, typ, sx, sy, warum, None)
+}
+
+/// Wie aufzeichnenBei, aber nur ein Platz hoechstens `umkreis` Kacheln von (sx, sy): sonst wird er gesperrt und nichts
+/// aufgezeichnet (die Zweitbasis bekam ihre Schmelze sonst an einem Stutzen daheim, mp4_05 Seed 1)
+fn aufzeichnenIm(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, sx: i32, sy: i32, warum: &str, umkreis: Option<i32>) -> bool {
     let (bx, by) = (z.bx, z.by);
     z.bx = sx; z.by = sy;
     let i = platzWaehlen(welt, z, typ);
@@ -184,6 +288,14 @@ fn aufzeichnenBei(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, sx: i32, sy: i
     let iu = i as usize;
     let g = grundflaeche(welt, typ);
     let (px0, py0) = (z.plaetze[iu].x0 as i32, z.plaetze[iu].y0 as i32);
+    if let Some(r) = umkreis {
+        let (cx, cy) = (px0 + g.w / 2, py0 + g.h / 2);
+        if (cx - sx).pow(2) + (cy - sy).pow(2) > r * r {
+            z.plaetze[iu].zustand = P_GESPERRT;
+            melde(welt, z, "warte", typ, cx, cy, &format!("Zweitbasis: Platz {},{} liegt nicht an ihr (Mitte {},{}) -- nicht aufgezeichnet", cx, cy, sx, sy));
+            return false;
+        }
+    }
     let ort = engine(welt, z, px0 + g.w / 2, py0 + g.h / 2);
     welt.RecordBuilding(gruppeAm(z, px0, py0), ort, typ, mapNone);
     let t = welt.Tick();
@@ -197,6 +309,14 @@ fn aufzeichnenBei(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, sx: i32, sy: i
 fn postenBei(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, sx: i32, sy: i32, warum: &str) -> bool {
     super::planung::ohnePlan(true);
     let ok = aufzeichnenBei(welt, z, typ, sx, sy, warum);
+    super::planung::ohnePlan(false);
+    ok
+}
+
+/// Gebaeude der automatischen Zweitbasis (zbInstanz) in ihren Plaetzen: ohne Bebauungsplan, nur in ihrem Umkreis
+fn zweitBei(welt: &mut dyn Welt, z: &mut Zustand, typ: i32, sx: i32, sy: i32, warum: &str) -> bool {
+    super::planung::ohnePlan(true);
+    let ok = aufzeichnenIm(welt, z, typ, sx, sy, warum, Some(BASIS_UMKREIS));
     super::planung::ohnePlan(false);
     ok
 }
@@ -230,12 +350,16 @@ fn turmBei(welt: &mut dyn Welt, z: &mut Zustand, sx: i32, sy: i32) -> bool {
     false
 }
 
-fn bakeErtrag(welt: &mut dyn Welt, z: &Zustand, b: Id) -> f64 {
+/// Ertrag einer Bake gegen eine volle 3-Balken-Erzbake (nach Balken, Seltenerz doppelt)
+pub fn bakeErtrag(welt: &mut dyn Welt, z: &Zustand, b: Id) -> f64 {
     let mut bb = b;
     let balken = bakenBalken(welt, z, &mut bb, None);      // 1..3 (unvermessen: 2)
     let f = match balken { 3 => 1.0, 2 => 0.8, _ => 0.6 };
     if welt.GetOreType(b) == 1 { 2.0 * f } else { f }
 }
+
+/// Ist die Bake fuer eine Gruendung gesperrt (kein Platz fuer die Kommandozentrale, 20000 Ticks)?
+pub fn gesperrt(sp: i32, bake: Id, t: i32) -> bool { SPERRE.with(|s| s.borrow()[(sp & 7) as usize].iter().any(|&(bk, bis)| bk == bake && bis > t)) }
 
 /// Bestes Bakenfeld fuer eine Zweitbasis: (Nutzen, x, y, Bake). Nutzen = Mehrertrag im Horizont / Kosten.
 fn bakenfeld(welt: &mut dyn Welt, z: &Zustand, l: &Lage) -> Option<(f64, i32, i32, Id)> {
@@ -298,22 +422,69 @@ pub fn schritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     // Missionsmodus (Nutzer 2026-11-22): die zweite Basis kommt per Trigger an einen vorgegebenen Ort; die automatische
     // Zweitbasis ist dort aus
     if let Some(po) = super::modus::postenNehmen(welt, z) { postenBeginnen(welt, z, &po); }
-    let auto = p.zweitbasis > 0.0 && !super::modus::vh(z).postenNurAufBefehl;
-    let anzahl = (p.zbAnzahl.max(0.0) as usize).min(MAX_ZB);
+    // Gruendungsplaner (op2-ki#7): auch im Missionsmodus (ein Befehl geht vor, gruendung=0 oder zweitbasis=0 schaltet ab);
+    // keine feste Zahl, gpAnzahl ist nur Obergrenze fuer Tests
+    let planer = p.gruendung >= 0.5;
+    let auto = p.zweitbasis > 0.0 && (planer || !super::modus::vh(z).postenNurAufBefehl);
+    let anzahl = if planer { (p.gpAnzahl.max(0.0) as usize).min(MAX_ZB) } else { (p.zbAnzahl.max(0.0) as usize).min(MAX_ZB_ALT) };
     let aktiv = (0..MAX_ZB).filter(|&k| zb(z.spieler, k).phase > 0 || zb(z.spieler, k).groesse > 0).count();
     for k in 0..MAX_ZB {
         let s = zb(z.spieler, k);
         if s.phase > 0 || s.groesse > 0 { platzSchritt(welt, z, l, k); }
     }
     if auto && aktiv < anzahl {
-        if let Some(k) = (0..MAX_ZB).find(|&k| zb(z.spieler, k).phase == 0 && zb(z.spieler, k).groesse == 0) { platzSchritt(welt, z, l, k); }
+        if let Some(k) = (0..MAX_ZB).find(|&k| zb(z.spieler, k).phase == 0 && zb(z.spieler, k).groesse == 0) {
+            // Ereignis-Takt des Planers (op2-ki#7 Stufe 4): Basis verloren, Bakenfeld frei geworden -> gleich pruefen statt nach TAKT
+            if planer {
+                if let Some(e) = super::gruendung::ereignis(welt, z) {
+                    let mut s = zb(z.spieler, k);
+                    if s.naechste > welt.Tick() {
+                        s.naechste = welt.Tick(); setze(z.spieler, k, s);
+                        melde(welt, z, "zweitbasis", mapCommandCenter, z.bx, z.by, &format!("Gruendungsplaner: {} -- gleich pruefen", e));
+                    }
+                }
+            }
+            platzSchritt(welt, z, l, k);
+        }
     }
+}
+
+/// Steht die Basis auf Platz s (Kommandozentrale fertig im Umkreis)?
+fn ccSteht(welt: &mut dyn Welt, z: &Zustand, s: &Zb) -> bool { nahFertig(welt, z, s, mapCommandCenter).is_some() }
+
+/// Rueckmeldung zur befohlenen Basis N (status 200+N, op2-ki#7 Stufe 4): 0 kein solcher Befehl, 1 unterwegs (angenommen,
+/// Gruendung laeuft), 2 steht (unabhaengige Basis: selbststaendig, Kommandozentrale steht; kleiner Aussenposten:
+/// Kommandozentrale steht), 3 verloren (stand schon, Kommandozentrale zerstoert), 4 verworfen (kein Platz frei)
+pub fn befohleneBasis(welt: &mut dyn Welt, z: &Zustand, n: i32) -> i32 {
+    if n <= 0 { return 0; }
+    if let Some(st) = super::modus::postenStand(z, n) { return st; }
+    let Some(s) = (0..MAX_ZB).map(|k| zb(z.spieler, k)).find(|s| s.groesse > 0 && s.auftrag == n) else { return 0 };
+    let fertig = if s.groesse == 4 { 5 } else { 2 };
+    if s.phase < fertig { 1 } else if ccSteht(welt, z, &s) { 2 } else { 3 }
+}
+
+/// Befohlene unabhaengige Basen, die stehen (status 10: selbststaendig und Kommandozentrale steht)
+pub fn befohleneStehen(welt: &mut dyn Welt, z: &Zustand) -> i32 {
+    (0..MAX_ZB).map(|k| zb(z.spieler, k)).filter(|s| s.groesse == 4 && s.phase >= 5).filter(|s| ccSteht(welt, z, s)).count() as i32
+}
+
+/// Zahl der stehenden Basen mit Startbasis (status 11): fertige Kommandozentralen, naeher als BASIS_UMKREIS beieinander zaehlen
+/// als eine Basis
+pub fn basenZahl(welt: &mut dyn Welt, z: &Zustand) -> i32 {
+    let mut orte: Vec<(i32, i32)> = Vec::new();
+    for u in welt.PlayerBuildingEnum(z.spieler, mapCommandCenter) {
+        if !welt.IsLive(u) || welt.GetCurAction(u) == moObjWait { continue; }
+        let lo = welt.Location(u); let (x, y) = (edX(welt, z, lo), edY(welt, z, lo));
+        if !orte.iter().any(|&(a, b)| (a - x).pow(2) + (b - y).pow(2) <= BASIS_UMKREIS * BASIS_UMKREIS) { orte.push((x, y)); }
+    }
+    orte.len() as i32
 }
 
 /// Aussenposten-Auftrag der Mission beginnen: Kommandozentrale und Schmelze am Ort aufzeichnen, Baken zuordnen (vorgegebene:
 /// die Bake hoechstens 3 Kacheln vom Punkt; keine vorgegeben: alle im Umkreis von 8 Kacheln)
 fn postenBeginnen(welt: &mut dyn Welt, z: &mut Zustand, po: &super::modus::Posten) {
     let Some(k) = (0..MAX_ZB).find(|&k| zb(z.spieler, k).phase == 0 && zb(z.spieler, k).groesse == 0) else {
+        super::modus::postenVerworfen(z, po.auftrag);
         melde(welt, z, "zweitbasis", mapCommandCenter, po.x, po.y, "Aussenposten: alle Plaetze belegt -- Auftrag verworfen"); return;
     };
     let mut baken = [0 as Id; 6]; let mut nb = 0usize;
@@ -336,7 +507,19 @@ fn postenBeginnen(welt: &mut dyn Welt, z: &mut Zustand, po: &super::modus::Poste
     // Phase 0 mit Groesse: der Platz ist dem Auftrag reserviert; aufgezeichnet wird, sobald das Erz fuer Kommandozentrale und
     // Schmelze da ist (sonst entsteht der Bausatz nicht, und der Wachhund bricht den Auftrag nach bauAbbruch ab)
     let t = welt.Tick();
-    let s = Zb { phase: 0, x: po.x, y: po.y, bake: baken[0], seit: t, naechste: t, groesse: po.groesse, baken, nb, k, px: -1, py: -1, ..Zb::default() };
+    let mut s = Zb { phase: 0, x: po.x, y: po.y, bake: baken[0], seit: t, naechste: t, groesse: po.groesse, baken, nb, k, px: -1, py: -1, auftrag: po.auftrag, ..Zb::default() };
+    // Groesse 4: eine Basis wie jede andere (Basen als Instanzen, Schritt 6.4) -- ihr Eintrag in z.basen gleich jetzt: ab hier
+    // gehoeren ihr ihre bestellten Fahrzeuge und alles in ihrem Gebiet (Zuordnung), ihre Bereiche laufen ab der Selbststaendigkeit
+    if po.groesse == 4 {
+        let Some(nr) = neueBasis(z, BASIS_POSTEN, po.x, po.y, k as i32 + 1) else {
+            super::modus::postenVerworfen(z, po.auftrag);
+            melde(welt, z, "zweitbasis", mapCommandCenter, po.x, po.y, "Aussenposten: keine Basis mehr frei -- Auftrag verworfen"); return;
+        };
+        s.nr = nr;
+        // Zweck aus dem Missionsbefehl (op2-ki#8): basis=x,y,zweck gibt ihn vor (Mindestgewicht), ohne Zweck entscheidet die KI;
+        // ein Aussenposten alter Art (aussenposten=) steht an einem Bakenfeld -> Erz
+        super::zwecke::zweckVorgeben(z, nr, po.zweck);
+    }
     setze(z.spieler, k, s);
     melde(welt, z, "zweitbasis", mapCommandCenter, po.x, po.y, &format!("Aussenposten {} der Mission angenommen bei {},{} (Groesse {}, {} Baken)", k + 1, po.x, po.y, po.groesse, nb));
 }
@@ -422,6 +605,27 @@ fn bereit(welt: &mut dyn Welt, z: &Zustand, l: &Lage) -> Option<String> {
     if g.is_empty() { None } else { Some(g.join("; ")) }
 }
 
+/// Zweitbasis am Ort (mx, my) mit Bake gruenden: Eintrag in z.basen (zbInstanz) oder Kommandozentrale + Schmelze ueber die
+/// Gruppe der Startbasis aufzeichnen; ohne Platz fuer die Kommandozentrale das Feld 20000 Ticks sperren
+fn gruendenAm(welt: &mut dyn Welt, z: &mut Zustand, s: &mut Zb, k: usize, mx: i32, my: i32, bake: Id, t: i32) {
+    let p = PAR(z.spieler);
+    if p.zbInstanz >= 0.5 {
+        if zweitGruenden(welt, z, s, k, mx, my, bake) {
+            s.phase = 1; s.x = mx; s.y = my; s.bake = bake; s.seit = t;
+        } else {
+            SPERRE.with(|sp| sp.borrow_mut()[(z.spieler & 7) as usize].push((bake, t + 20000)));
+            melde(welt, z, "zweitbasis", mapCommandCenter, mx, my, &format!("Zweitbasis: kein Platz fuer die Kommandozentrale bei {},{} -- Feld 20000 Ticks gesperrt", mx, my));
+        }
+    } else if aufzeichnenBei(welt, z, mapCommandCenter, mx, my, "Kommandozentrale") {
+        aufzeichnenBei(welt, z, mapCommonOreSmelter, mx, my, "Schmelze");
+        s.phase = 1; s.x = mx; s.y = my; s.bake = bake; s.seit = t;
+    } else {
+        // kein Platz fuer die Kommandozentrale: dieses Feld eine Weile meiden
+        SPERRE.with(|sp| sp.borrow_mut()[(z.spieler & 7) as usize].push((bake, t + 20000)));
+        melde(welt, z, "zweitbasis", mapCommandCenter, mx, my, &format!("Zweitbasis: kein Platz fuer die Kommandozentrale bei {},{} -- Feld 20000 Ticks gesperrt", mx, my));
+    }
+}
+
 /// Ein Schritt fuer die Zweitbasis auf Platz k
 fn platzSchritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, k: usize) {
     let p = PAR(z.spieler);
@@ -432,6 +636,27 @@ fn platzSchritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, k: usize) {
     if s.groesse == 4 { let s2 = basisSchritt(welt, z, l, s); setze(z.spieler, k, s2); return; }
     match s.phase {
         0 if s.groesse > 0 => { postenAufzeichnen(welt, z, l, &mut s); }
+        0 if p.gruendung >= 0.5 => {
+            s.naechste = t + super::gruendung::TAKT;
+            match super::gruendung::planen(welt, z, l) {
+                Err(grund) => {
+                    if selten(welt, z, 28, 20000) { melde(welt, z, "zweitbasis", mapCommandCenter, z.bx, z.by, &format!("Zweitbasis {} wartet: {}", k + 1, grund)); }
+                }
+                Ok(w) => {
+                    let (x, y, bake) = (w.x, w.y, w.bake);
+                    let d = (((z.bx - x).pow(2) + (z.by - y).pow(2)) as f64).sqrt().max(1.0);
+                    let (mx, my) = ((x as f64 + (z.bx - x) as f64 / d * 5.0) as i32, (y as f64 + (z.by - y) as f64 / d * 5.0) as i32);
+                    melde(welt, z, "zweitbasis", mapCommandCenter, mx, my, &format!("Zweitbasis {} gegruendet -- {}", k + 1, w.text));
+                    // ohne den Bebauungsplan der Startbasis (wie postenBei): sonst nahm platzWaehlen die Kommandozentrale aus dem
+                    // Plan daheim und fand nach einem abgebrochenen Auftrag keinen Platz mehr (gross_1 Seed 1 ab Tick 128 823)
+                    super::planung::ohnePlan(true);
+                    gruendenAm(welt, z, &mut s, k, mx, my, bake, t);
+                    super::planung::ohnePlan(false);
+                    // der Anlass ist der erste Zweck der Basis (op2-ki#8); als Eintrag in z.basen merken
+                    if s.phase == 1 && s.nr > 0 && s.nr < MAX_BASEN { z.basen[s.nr].anlass = w.anlass as i32 + 1; }
+                }
+            }
+        }
         0 => {
             if let Some(grund) = bereit(welt, z, l) {
                 if selten(welt, z, 28, 20000) { melde(welt, z, "zweitbasis", mapCommandCenter, z.bx, z.by, &format!("Zweitbasis {} wartet: {}", k + 1, grund)); }
@@ -444,14 +669,7 @@ fn platzSchritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, k: usize) {
                     let d = (((z.bx - x).pow(2) + (z.by - y).pow(2)) as f64).sqrt().max(1.0);
                     let (mx, my) = ((x as f64 + (z.bx - x) as f64 / d * 5.0) as i32, (y as f64 + (z.by - y) as f64 / d * 5.0) as i32);
                     melde(welt, z, "zweitbasis", mapCommandCenter, mx, my, &format!("Zweitbasis {} bei Bake {},{} (Nutzen {:.2} >= {:.2})", k + 1, x, y, nutzen, p.zbNutzen));
-                    if aufzeichnenBei(welt, z, mapCommandCenter, mx, my, "Kommandozentrale") {
-                        aufzeichnenBei(welt, z, mapCommonOreSmelter, mx, my, "Schmelze");
-                        s.phase = 1; s.x = mx; s.y = my; s.bake = bake; s.seit = t;
-                    } else {
-                        // kein Platz fuer die Kommandozentrale: dieses Feld eine Weile meiden
-                        SPERRE.with(|sp| sp.borrow_mut()[(z.spieler & 7) as usize].push((bake, t + 20000)));
-                        melde(welt, z, "zweitbasis", mapCommandCenter, mx, my, &format!("Zweitbasis: kein Platz fuer die Kommandozentrale bei {},{} -- Feld 20000 Ticks gesperrt", mx, my));
-                    }
+                    gruendenAm(welt, z, &mut s, k, mx, my, bake, t);
                 } else if selten(welt, z, 31, 20000) {
                     melde(welt, z, "zweitbasis", mapNone, x, y, &format!("Zweitbasis lohnt nicht: bestes Bakenfeld {},{} Nutzen {:.2} < {:.2}", x, y, nutzen, p.zbNutzen));
                 }
@@ -469,7 +687,18 @@ fn platzSchritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, k: usize) {
             // 1000 Ticks neu aufzeichnen -- der gesperrte Platz faellt weg, die BuildingGroup waehlt einen anderen
             let aufgezeichnet = (0..z.anzahlPlaetze.max(0) as usize).any(|i| { let q = z.plaetze[i];
                 q.typ as i32 == mapCommandCenter && (q.zustand == P_FAHRT || q.zustand == P_BAUT) && (q.x0 as i32 - s.x).pow(2) + (q.y0 as i32 - s.y).pow(2) <= 100 });
+            // Basen als Instanzen: ihr Platz liegt in ihren eigenen Plaetzen
+            let zweitOffen = s.groesse == 0 && s.nr > 0 && s.nr < MAX_BASEN && {
+                let b = &z.basen[s.nr];
+                (0..b.anzahlPlaetze.max(0) as usize).any(|i| b.plaetze[i].typ as i32 == mapCommandCenter && (b.plaetze[i].zustand == P_FAHRT || b.plaetze[i].zustand == P_BAUT))
+            };
             if cc { s.phase = 2; melde(welt, z, "zweitbasis", mapCommandCenter, s.x, s.y, "Kommandozentrale der Zweitbasis steht"); }
+            else if s.groesse == 0 && s.nr > 0 && !zweitOffen && !imBau && t - s.seit > 1000 {
+                // Auftrag abgebrochen (Wachhund der geteilten Gruppe): neu pruefen statt 30 000 Ticks zu warten
+                s.phase = 0;
+                if s.nr < MAX_BASEN { z.basen[s.nr].gruendung = 0; z.basen[s.nr].anzahlPlaetze = 0; }
+                melde(welt, z, "zweitbasis", mapCommandCenter, s.x, s.y, "Zweitbasis: Bauauftrag der Kommandozentrale abgebrochen -- neu pruefen");
+            }
             else if s.groesse > 0 && !aufgezeichnet && !imBau && t - s.seit > 1000 {
                 // abgebrochen (Wachhund): zurueck in Phase 0, neu aufgezeichnet wird bei genug Erz an einem anderen Platz
                 s.phase = 0;
@@ -480,9 +709,16 @@ fn platzSchritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, k: usize) {
                     // Auftrag der Mission: nicht aufgeben -- die Kommandozentrale noch einmal aufzeichnen
                     s.seit = t; aufzeichnenBei(welt, z, mapCommandCenter, s.x, s.y, "Kommandozentrale (Aussenposten der Mission, neu)");
                     melde(welt, z, "zweitbasis", mapCommandCenter, s.x, s.y, "Aussenposten der Mission: Kommandozentrale nach 30000 Ticks noch nicht da -- neu aufgezeichnet");
-                } else { s.phase = 0; melde(welt, z, "zweitbasis", mapCommandCenter, s.x, s.y, "Zweitbasis kam nicht zustande -- neu pruefen"); }
+                } else {
+                    s.phase = 0;
+                    // ihr Eintrag in z.basen ruht (keine Bereiche, keine Einheiten), bis sie neu gegruendet wird
+                    if s.nr > 0 && s.nr < MAX_BASEN { z.basen[s.nr].gruendung = 0; z.basen[s.nr].anzahlPlaetze = 0; }
+                    melde(welt, z, "zweitbasis", mapCommandCenter, s.x, s.y, "Zweitbasis kam nicht zustande -- neu pruefen");
+                }
             }
         }
+        // Basen als Instanzen (PAR zbInstanz): ihre Bauliste laeuft in der Basis-Schleife (zweitBau)
+        _ if s.groesse == 0 && s.nr > 0 => {}
         _ => {
             // Tuerme, Fabriken, Mine -- je Schritt hoechstens ein neuer Auftrag. Aussenposten der Mission nach Groesse:
             // 1 nur Mine und Schmelze, 2 dazu Tuerme, 3 dazu die Fahrzeugfabrik
@@ -543,6 +779,232 @@ fn platzSchritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, k: usize) {
     setze(z.spieler, k, s);
 }
 
+/// Automatische Zweitbasis als Eintrag in `z.basen` gruenden (PAR zbInstanz, Basen als Instanzen): Art BASIS_ZWEIT, Mitte (mx, my),
+/// Gruppe der Startbasis (geteilt); Kommandozentrale und Schmelze kommen in ihre eigenen Plaetze, ohne den Bebauungsplan der
+/// Startbasis (frueher nahm platzWaehlen die Schmelze oft aus dem Plan daheim: mp4_05 Seed 1, Schmelze 45 Kacheln von der
+/// Zweitbasis). false = kein Platz fuer die Kommandozentrale.
+fn zweitGruenden(welt: &mut dyn Welt, z: &mut Zustand, s: &mut Zb, k: usize, mx: i32, my: i32, bake: Id) -> bool {
+    let nr = if s.nr > 0 { s.nr } else {
+        match neueBasis(z, BASIS_ZWEIT, mx, my, k as i32 + 1) { Some(n) => n, None => {
+            melde(welt, z, "zweitbasis", mapCommandCenter, mx, my, "Zweitbasis: keine Basis mehr frei"); return false; } }
+    };
+    let mut b = Basis::null();
+    b.art = BASIS_ZWEIT; b.bx = mx; b.by = my; b.zweit = k as i32 + 1; b.minerWeg = 1; b.gruendung = 1;
+    b.bau = z.bau; b.bauAn = z.bauAn;
+    z.basen[nr] = b;
+    s.nr = nr; s.tuerme = 0; s.fabrik = 0; s.struktur = 0;
+    s.gruppe = 0; s.sf = 0; s.cv = [0; 2]; s.ew = 0; s.cvWarte = [0; 2]; s.ewWarte = 0;
+    // die Plaetze waehlt sie schon mit ihrer Sicht; die Schmelze erst, wenn die Kommandozentrale steht (zweitBau): die Gruppe
+    // baut nacheinander, und die wartende Schmelze brach der Wachhund ab (wie beim Aussenposten der Mission)
+    let vorher = *s;
+    setze(z.spieler, k, Zb { phase: 1, x: mx, y: my, bake, ..*s });
+    let ok = mitBasis(z, nr, |z| {
+        let mut bw = super::basiswelt::BasisWelt::neu(&mut *welt, super::basiswelt::Sicht::Basis(nr, Zuordnung::von(z)));
+        zweitBei(&mut bw, z, mapCommandCenter, mx, my, "Kommandozentrale")
+    });
+    setze(z.spieler, k, vorher);
+    if !ok { z.basen[nr].gruendung = 0; z.basen[nr].anzahlPlaetze = 0; }
+    ok
+}
+
+/// Bauliste der automatischen Zweitbasis (Basis-Art BASIS_ZWEIT, Bereich Bau auf Stufe Halten, PAR zbInstanz): laeuft in der
+/// Basis-Schleife mit ihr im Zustand (z.bx = ihre Mitte, z.plaetze = ihre Plaetze, z.bau = die Gruppe der Startbasis) und sieht
+/// ihre Gebaeude. Was fehlt, aus ihrer Lage: Schmelze, Wachtuerme (zbTuerme), Fahrzeugfabrik (zbFabrik), Strukturfabrik
+/// (zbStruktur), Mine an ihrer Bake. Je 400 Ticks hoechstens ein Auftrag (wie zuvor in platzSchritt).
+pub fn zweitBau(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
+    let nr = basisNr(z);
+    let zw = z.basen[nr].zweit;
+    if nr == 0 || zw <= 0 { return; }
+    let k = (zw - 1) as usize;
+    let mut s = zb(z.spieler, k);
+    let t = welt.Tick();
+    if s.groesse != 0 || s.nr != nr || s.phase < 2 || t < s.bauNaechste { return; }
+    s.bauNaechste = t + 400;
+    let vorher = s.gruppe;
+    let s = zweitGruppe(welt, z, l, s);
+    // eigene Gruppe eben aufgeloest (Strukturfabrik verloren): z.bau zeigt noch auf die zerstoerte Gruppe -- erst im naechsten
+    // Schritt bauen, dann mit der Gruppe der Startbasis (bauGruppe -> geteiltUebernehmen). Sonst landete der Neubau in der
+    // zerstoerten Gruppe und hing, bis die Startbasis ihn abbrach (op2-ki#20, Eingriff zweitSF).
+    if vorher != 0 && s.gruppe == 0 { setze(z.spieler, k, s); return; }
+    let s2 = zweitSchritt(welt, z, l, s);
+    setze(z.spieler, k, s2);
+}
+
+/// Eigene BuildingGroup der automatischen Zweitbasis (op2-ki#15 Teil 3, wie beim Aussenposten): sobald ihre eigene
+/// Strukturfabrik und Fahrzeugfabrik fertig stehen und kein Auftrag offen ist, legt sie eine eigene Gruppe an (Warteplatz
+/// unter ihrer Mitte) und nimmt die Strukturfabrik hinein; ihr ConVec und ihr Earthworker kommen neu aus ihrer Fabrik
+/// (bestellt, die Startbasis nimmt sie nicht -- ConVecs aus einer Gruppe holen liess das Original abstuerzen). Faellt ihre
+/// Strukturfabrik weg, loest sie die Gruppe auf, gibt ConVec und Earthworker frei (die Startbasis nimmt sie auf) und baut
+/// wieder mit der Gruppe der Startbasis (geteilt).
+fn zweitGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, mut s: Zb) -> Zb {
+    let t = welt.Tick();
+    let sp = z.spieler;
+    if s.gruppe == 0 {
+        if nahOffen(z, &s, 0) { return s; }
+        let Some(sf) = nahFertig(welt, z, &s, mapStructureFactory) else { return s; };
+        if !super::bau::bereit(welt, sf) || zweitFabrik(welt, z, l).is_none() { return s; }
+        let g = welt.CreateBuildingGroup(sp);
+        let (mut rx, mut ry) = (s.x, s.y + 6);
+        freierWarteplatz(welt, z, &mut rx, &mut ry, 2, false);
+        let (a, b) = (engine(welt, z, rx - 3, ry - 1), engine(welt, z, rx + 3, ry + 2));
+        welt.SetRect(g, Rect::new(a, b));
+        welt.SetTargCount(g, mapEarthworker, mapNone, 1);
+        welt.TakeUnit(g, sf);
+        z.bau = g; z.bauAn = 1;
+        s.gruppe = g; s.sf = sf; s.cv = [0; 2]; s.ew = 0; s.cvWarte = [0; 2]; s.ewWarte = 0;
+        melde(welt, z, "zweitbasis", mapStructureFactory, s.x, s.y, &format!("Zweitbasis: eigene BuildingGroup mit Strukturfabrik {} (Warteplatz {},{})", sf, rx, ry));
+        return s;
+    }
+    if s.sf == 0 || !welt.IsLive(s.sf) || welt.GetType(s.sf) != mapStructureFactory {
+        // Strukturfabrik verloren: zurueck in die geteilte Gruppe; offene Plaetze frei (die Gruppe ist weg)
+        if z.bauAn != 0 { let g = z.bau; welt.Destroy(g); }
+        z.bauAn = 0;
+        for i in 0..z.anzahlPlaetze.max(0) as usize { if z.plaetze[i].zustand == P_FAHRT || z.plaetze[i].zustand == P_BAUT { z.plaetze[i].zustand = P_FREI; } }
+        s.gruppe = 0; s.sf = 0; s.cv = [0; 2]; s.ew = 0; s.cvWarte = [0; 2]; s.ewWarte = 0;
+        melde(welt, z, "zweitbasis", mapStructureFactory, s.x, s.y, "Zweitbasis: Strukturfabrik verloren -- eigene BuildingGroup aufgeloest, baut wieder mit der Gruppe der Startbasis");
+        return s;
+    }
+    s.gruppe = z.bau;   // nach einem Abbruch legt bauGruppe eine neue an
+    // ConVec und Earthworker: der eigene, sonst der bestellte (neu seit dem Auftrag), sonst in ihrer Fabrik bestellen
+    for (j, typ) in [(0usize, mapConVec), (2usize, mapEarthworker)] {
+        let (u, warte, seit) = if j == 0 { (s.cv[0], s.cvWarte[0], s.kitSeit[0]) } else { (s.ew, s.ewWarte, s.ewSeit) };
+        if u != 0 && welt.IsLive(u) && welt.GetType(u) == typ { continue; }
+        let neu = if warte > 0 { welt.PlayerVehicleEnum(sp).into_iter().find(|&v| welt.GetType(v) == typ && bestandNeu(sp, s.k, j, v)) } else { None };
+        if let Some(v) = neu {
+            if j == 0 { s.cv[0] = v; s.cvWarte[0] = 0; } else { s.ew = v; s.ewWarte = 0; }
+            if !inGruppe(welt, z.bau, v) { welt.TakeUnit(z.bau, v); }
+            melde(welt, z, "zweitbasis", typ, s.x, s.y, &format!("{} {} gehoert der Zweitbasis", if j == 0 { "ConVec" } else { "Earthworker" }, v));
+            continue;
+        }
+        if j == 0 { s.cv[0] = 0; } else { s.ew = 0; }
+        if (warte == 0 || t - seit > 8000) && l.erz >= welt.GetOreCost(typ, sp) {
+            if let Some(v) = zweitFabrik(welt, z, l) {
+                let w = hoechsteEinheit(welt).max(1);
+                bestandMerken(welt, sp, s.k, j);
+                welt.DoProduce(v, typ, mapNone);
+                if j == 0 { s.cvWarte[0] = w; s.kitSeit[0] = t; } else { s.ewWarte = w; s.ewSeit = t; }
+                melde(welt, z, "zweitbasis", typ, s.x, s.y, &format!("{} fuer die eigene Gruppe der Zweitbasis in Auftrag", if j == 0 { "ConVec" } else { "Earthworker" }));
+                return s;
+            }
+        }
+    }
+    s
+}
+
+fn zweitSchritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, s: Zb) -> Zb {
+    let sp = z.spieler;
+    // Schmelze: keine steht und keine ist aufgezeichnet (nach einem Abbruch der Gruppe oder zerstoert)
+    let schmelzen = [mapCommonOreSmelter, mapRareOreSmelter];
+    if !schmelzen.iter().any(|&st| nahDa(welt, z, &s, st) || nahOffen(z, &s, st)) {
+        let seltenErz = s.bake != 0 && welt.IsLive(s.bake) && welt.GetOreType(s.bake) == 1 && kitMoeglich(welt, z, mapRareOreSmelter);
+        let typ = if seltenErz { mapRareOreSmelter } else { mapCommonOreSmelter };
+        if kitMoeglich(welt, z, typ) && l.erz >= welt.GetOreCost(typ, sp) {
+            zweitBei(welt, z, typ, s.x, s.y, if seltenErz { "Seltenerz-Schmelze (Zweitbasis)" } else { "Schmelze (Zweitbasis)" });
+        }
+        return s;
+    }
+    // ein Bau nach dem anderen (die geteilte Gruppe baut nacheinander; aufgezeichnete Plaetze warteten sonst hinter den
+    // anderen, bis der Wachhund sie abbrach und die Gruppe der Startbasis neu anlegte)
+    if !nahOffen(z, &s, 0) {
+        if let Some(s2) = zweitAuftrag(welt, z, l, s) { return s2; }
+    }
+    zweitFahrzeuge(welt, z, l, s)
+}
+
+/// Naechster Bauauftrag der Zweitbasis (None = keiner)
+fn zweitAuftrag(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, mut s: Zb) -> Option<Zb> {
+    let p = PAR(z.spieler);
+    let sp = z.spieler;
+    // Wachtuerme zum Feind hin: stehende und aufgezeichnete zaehlen
+    let tuerme = welt.PlayerBuildingEnum(sp, mapGuardPost).into_iter().filter(|&u| { let lo = welt.Location(u);
+        (edX(welt, z, lo) - s.x).pow(2) + (edY(welt, z, lo) - s.y).pow(2) <= BASIS_UMKREIS * BASIS_UMKREIS }).count() as i32
+        + (0..z.anzahlPlaetze.max(0) as usize).filter(|&i| z.plaetze[i].typ as i32 == mapGuardPost && (z.plaetze[i].zustand == P_FAHRT || z.plaetze[i].zustand == P_BAUT)).count() as i32;
+    if (tuerme as f64) < p.zbTuerme && l.erz >= 700 && turmBei(welt, z, s.x, s.y) { s.tuerme += 1; return Some(s); }
+    // mit eigener Gruppe: die Tuerme an den Zugaengen in ihrem Bereich baut sie selbst (gruppeAm; die Startbasis laesst sie
+    // aus, mauer::zugangTurm), die Mauern folgen ueber gruppeAm in ihre Gruppe
+    if s.gruppe != 0 && l.erz >= 700 {
+        if let Some((x, y)) = super::mauer::zugangTurmBei(welt, z, s.x, s.y, BASIS_UMKREIS) {
+            if gruppeAm(z, x, y) == z.bau {
+                let i = platzEintrag(welt, z, mapGuardPost, x, y);
+                if i >= 0 {
+                    let ort = engine(welt, z, x, y);
+                    let waffe = eigeneWaffe(welt, z);
+                    welt.RecordBuilding(z.bau, ort, mapGuardPost, waffe);
+                    { let q = &mut z.plaetze[i as usize]; q.zustand = P_FAHRT; q.seit = welt.Tick(); q.convec = 0; }
+                    melde(welt, z, "bau", mapGuardPost, x, y, "Zweitbasis: Wachturm am Zugang in ihrem Bereich (eigene Gruppe)");
+                    return Some(s);
+                }
+            }
+        }
+    }
+    // Fahrzeugfabrik und Strukturfabrik (wie bisher nach PAR zbFabrik/zbStruktur)
+    for (typ, an) in [(mapVehicleFactory, p.zbFabrik > 0.0), (mapStructureFactory, p.zbStruktur > 0.0)] {
+        if !an || nahDa(welt, z, &s, typ) || nahOffen(z, &s, typ) || !kitMoeglich(welt, z, typ) || l.erz < welt.GetOreCost(typ, sp) { continue; }
+        if zweitBei(welt, z, typ, s.x, s.y, if typ == mapVehicleFactory { "Fahrzeugfabrik (Zweitbasis)" } else { "Strukturfabrik (Zweitbasis)" }) {
+            if typ == mapVehicleFactory { s.fabrik = 1; } else { s.struktur = 1; }
+            return Some(s);
+        }
+    }
+    None
+}
+
+/// Mine und Lastwagen der Zweitbasis (Fahrzeuge des Spielers, keine Bauauftraege)
+fn zweitFahrzeuge(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, mut s: Zb) -> Zb {
+    let sp = z.spieler;
+    let t = welt.Tick();
+    // Mine: ein freier Robo-Miner des Spielers an ihre Bake (sie hat keine eigenen Fahrzeuge), sonst einen bauen lassen
+    let bl = welt.Location(s.bake);
+    if s.bake != 0 && welt.IsLive(s.bake) && !mineAuf(welt, bl) && t - s.minerSeit > 3000 {
+        let typ = if welt.GetOreType(s.bake) == 1 { mapRareOreMine } else { mapCommonOreMine };
+        let alle = super::basiswelt::ohneSicht(|| welt.PlayerVehicleEnum(sp));
+        let miner = alle.into_iter().find(|&u| welt.GetType(u) == mapRoboMiner && !welt.IsBusy(u) && welt.GetCurAction(u) == moDone);
+        if let Some(m) = miner {
+            let ecke = super::erz::minenEcke(welt, z, bl); welt.DoBuild(m, typ, ecke);
+            s.minerSeit = t;
+            let (bx2, by2) = (edX(welt, z, bl), edY(welt, z, bl));
+            melde(welt, z, "zweitbasis", typ, bx2, by2, &format!("Robo-Miner {} baut die Mine der Zweitbasis", m));
+        } else if l.erz >= welt.GetOreCost(mapRoboMiner, sp) {
+            match zweitFabrik(welt, z, l) {
+                Some(v) => {
+                    welt.DoProduce(v, mapRoboMiner, mapNone);
+                    s.minerSeit = t;
+                    melde(welt, z, "zweitbasis", mapRoboMiner, s.x, s.y, "Robo-Miner fuer die Zweitbasis in Auftrag");
+                }
+                None => super::anmeldung::fahrzeugWuenschen(welt, z, mapRoboMiner),
+            }
+        }
+    }
+    // Lastwagen fuer ihre Routen: fehlt einer und ist keiner frei, einen bauen lassen (in ihrer Fabrik, sonst in einer der
+    // Startbasis) -- die Startbasis zaehlt die Routen aller Basen nur grob (Engpass), Seltenerz-Routen gar nicht
+    if l.erz >= welt.GetOreCost(mapCargoTruck, sp) {
+        let mut fehlt = 0;
+        for i in 0..MAX_MINEN { if z.minenId[i] != 0 && z.schmelzeId[i] != 0 { fehlt += (super::erz::lastwagenSoll(welt, z, i as i32) - welt.TotalUnitCount(z.minenGruppe[i])).max(0); } }
+        for i in 0..2 { if z.seltenMineId[i] != 0 && z.seltenSchmelzeId[i] != 0 { fehlt += (2 - welt.TotalUnitCount(z.seltenGruppe[i])).max(0); } }
+        if fehlt > 0 {
+            let frei = super::erz::lkwKandidaten(welt, z, sp).into_iter().any(|u| welt.IsLive(u) && !welt.IsBusy(u) && !super::erz::lastwagenVergeben(welt, z, u));
+            if !frei {
+                match zweitFabrik(welt, z, l) {
+                    Some(v) if t - s.lkwSeit > 2000 => {
+                        welt.DoProduce(v, mapCargoTruck, mapNone); s.lkwSeit = t;
+                        melde(welt, z, "zweitbasis", mapCargoTruck, s.x, s.y, &format!("Lastwagen fuer die Routen der Zweitbasis in Auftrag ({} fehlen)", fehlt));
+                    }
+                    Some(_) => {}
+                    None => super::anmeldung::fahrzeugWuenschen(welt, z, mapCargoTruck),
+                }
+            }
+        }
+    }
+    s
+}
+
+/// Ihre eigene Fahrzeugfabrik, wenn sie gerade frei ist (Strom, Arbeiter, nichts in Arbeit) -- sonst baut die Startbasis
+/// (anmeldung::fahrzeugWuenschen)
+fn zweitFabrik(welt: &mut dyn Welt, z: &Zustand, l: &Lage) -> Option<Id> {
+    let _ = l;
+    welt.PlayerBuildingEnum(z.spieler, mapVehicleFactory).into_iter()
+        .find(|&v| welt.IsLive(v) && welt.GetCurAction(v) == moDone && !welt.IsBusy(v) && welt.HasPower(v) && welt.HasWorkers(v))
+}
+
 /// Steht (oder entsteht) ein Gebaeude der Sorte im Umkreis der Basis?
 fn nahDa(welt: &mut dyn Welt, z: &Zustand, s: &Zb, typ: i32) -> bool {
     welt.PlayerBuildingEnum(z.spieler, typ).into_iter().any(|u| { let lo = welt.Location(u); (edX(welt, z, lo) - s.x).pow(2) + (edY(welt, z, lo) - s.y).pow(2) <= BASIS_UMKREIS * BASIS_UMKREIS })
@@ -561,7 +1023,8 @@ fn nahOffen(z: &Zustand, s: &Zb, typ: i32) -> bool {
 /// Einheit aus der Gruppe der Hauptbasis in die der zweiten Basis holen
 fn holen(welt: &mut dyn Welt, z: &Zustand, s: &Zb, u: Id) {
     if z.bauAn != 0 && inGruppe(welt, z.bau, u) { welt.RemoveUnit(z.bau, u); }
-    if s.gruppe != 0 { welt.TakeUnit(s.gruppe, u); }
+    let g = if s.nr > 0 { basisGruppe(z, s.nr) } else { s.gruppe };
+    if g != 0 { welt.TakeUnit(g, u); }
 }
 
 /// Earthworker der zweiten Basis: einen freien holen (die Hauptbasis behaelt einen), sonst daheim einen bauen lassen
@@ -571,7 +1034,7 @@ fn earthworkerPflegen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, s: &mut Zb
     s.ew = 0;
     // der eigens gebaute (Nummer hoeher als beim Auftrag, in keiner Gruppe der Hauptbasis)
     if s.ewWarte > 0 {
-        let neu = welt.PlayerVehicleEnum(z.spieler).into_iter().find(|&u| welt.GetType(u) == mapEarthworker && u > s.ewWarte && !gehoertBasis(z, u)
+        let neu = welt.PlayerVehicleEnum(z.spieler).into_iter().find(|&u| welt.GetType(u) == mapEarthworker && bestandNeu(z.spieler, s.k, 2, u) && !gehoertBasis(z, u)
             && !(z.bauAn != 0 && inGruppe(welt, z.bau, u)));
         if let Some(u) = neu {
             s.ew = u; s.ewWarte = 0;
@@ -583,7 +1046,7 @@ fn earthworkerPflegen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, s: &mut Zb
     if (s.ewWarte == 0 || t - s.ewSeit > 8000) && l.erz >= welt.GetOreCost(mapEarthworker, z.spieler) {
         let vf = l.vfs.iter().copied().take(l.vfAnzahl.max(0) as usize).find(|&v| v != 0 && !welt.IsBusy(v) && welt.HasPower(v) && welt.HasWorkers(v));
         if let Some(v) = vf {
-            s.ewWarte = hoechsteEinheit(welt);
+            s.ewWarte = hoechsteEinheit(welt).max(1); bestandMerken(welt, z.spieler, s.k, 2);
             welt.DoProduce(v, mapEarthworker, mapNone); s.ewSeit = t;
             melde(welt, z, "zweitbasis", mapEarthworker, s.x, s.y, "Earthworker fuer die zweite Basis in Auftrag");
         }
@@ -617,6 +1080,7 @@ fn basisSchritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, mut s: Zb) -> Zb
                 welt.SetRect(g, Rect::new(a, b));
                 welt.SetTargCount(g, mapEarthworker, mapNone, 1);
                 s.gruppe = g;
+                if s.nr > 0 { z.basen[s.nr].bau = g; z.basen[s.nr].bauAn = 1; }
             }
             s.phase = 1; s.seit = t;
             melde(welt, z, "zweitbasis", mapCommandCenter, s.x, s.y, "Zweite Basis: Bausaetze fuer Kommandozentrale und Strukturfabrik in Auftrag (Erz vorgemerkt)");
@@ -649,9 +1113,12 @@ fn basisSchritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, mut s: Zb) -> Zb
                 if typ == mapStructureFactory { s.sf = u; }
                 s.phase += 1; s.seit = t; s.px = -1;
                 if s.phase == 5 {
-                    // selbststaendig: Strukturfabrik, ConVecs und Earthworker in die eigene Gruppe
+                    // selbststaendig: Strukturfabrik, ConVecs und Earthworker in die eigene Gruppe; ab jetzt laufen ihre Bereiche
+                    // (Bau mit ihrer Bauliste, Erzrouten, Reparatur, Roehren) in der Basis-Schleife
                     let units = [s.sf, s.cv[0], s.cv[1], s.ew];
                     for &u in units.iter() { if u != 0 && welt.IsLive(u) { holen(welt, z, &s, u); } }
+                    if s.nr > 0 { z.basen[s.nr].gruendung = 1; }
+                    s.bauNaechste = t;
                     melde(welt, z, "zweitbasis", mapStructureFactory, s.x, s.y, &format!("Zweite Basis selbststaendig: eigene BuildingGroup mit Strukturfabrik {}, ConVecs {} und {}, Earthworker {}", s.sf, s.cv[0], s.cv[1], s.ew));
                 }
                 return s;
@@ -665,179 +1132,212 @@ fn basisSchritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, mut s: Zb) -> Zb
             }
             if s.px < 0 || t - s.seit > 3000 {
                 // Platz am Ort (ohne den Bebauungsplan der Hauptbasis), dann der Bau an der Ecke rechts unten
-                if s.px >= 0 { // erster Versuch ohne Erfolg: Platz freigeben, anderer Platz
-                    if let Some(q) = (0..z.anzahlPlaetze.max(0) as usize).find(|&i| z.plaetze[i].x0 as i32 == s.px && z.plaetze[i].y0 as i32 == s.py && z.plaetze[i].typ as i32 == typ) { z.plaetze[q].zustand = P_GESPERRT; }
-                }
-                let (bx, by) = (z.bx, z.by);
-                super::planung::ohnePlan(true);
-                z.bx = s.x; z.by = s.y;
-                let i = platzWaehlen(welt, z, typ);
-                z.bx = bx; z.by = by;
-                super::planung::ohnePlan(false);
-                if i < 0 { warte(welt, z, &mut s, format!("Zweite Basis: kein Platz fuer {}", bauName(typ))); return s; }
-                let iu = i as usize;
-                z.plaetze[iu].zustand = P_FAHRT; z.plaetze[iu].seit = t;
-                s.px = z.plaetze[iu].x0 as i32; s.py = z.plaetze[iu].y0 as i32; s.seit = t;
+                // in den Bauplaetzen der neuen Basis (sie fuehrt sie ab der Selbststaendigkeit selbst nach)
+                let (px, py) = (s.px, s.py);
+                let platz = mitBasis(z, s.nr, |z| {
+                    if px >= 0 { // erster Versuch ohne Erfolg: Platz freigeben, anderer Platz
+                        if let Some(q) = (0..z.anzahlPlaetze.max(0) as usize).find(|&i| z.plaetze[i].x0 as i32 == px && z.plaetze[i].y0 as i32 == py && z.plaetze[i].typ as i32 == typ) { z.plaetze[q].zustand = P_GESPERRT; }
+                    }
+                    let (bx, by) = (z.bx, z.by);
+                    super::planung::ohnePlan(true);
+                    z.bx = s.x; z.by = s.y;
+                    let i = platzWaehlen(welt, z, typ);
+                    z.bx = bx; z.by = by;
+                    super::planung::ohnePlan(false);
+                    if i < 0 { return None; }
+                    let iu = i as usize;
+                    z.plaetze[iu].zustand = P_FAHRT; z.plaetze[iu].seit = t;
+                    Some((z.plaetze[iu].x0 as i32, z.plaetze[iu].y0 as i32))
+                });
+                let Some((qx, qy)) = platz else { warte(welt, z, &mut s, format!("Zweite Basis: kein Platz fuer {}", bauName(typ))); return s; };
+                s.px = qx; s.py = qy; s.seit = t;
                 let g = grundflaeche(welt, typ);
                 let ecke = engine(welt, z, s.px + g.w, s.py + g.h);
                 welt.DoBuild(c, typ, ecke);
                 melde(welt, z, "bau", typ, s.px, s.py, &format!("Zweite Basis: ConVec {} baut {} (Platz {}x{} bei {},{})", c, bauName(typ), g.w, g.h, s.px, s.py));
             }
         }
-        _ => {
-            // Einheiten nachfuehren
-            if s.sf != 0 && !welt.IsLive(s.sf) { s.sf = 0; }
-            if s.sf == 0 { if let Some(sf) = nahFertig(welt, z, &s, mapStructureFactory) { s.sf = sf; holen(welt, z, &s, sf); } }
-            if s.vf != 0 && !welt.IsLive(s.vf) { s.vf = 0; }
-            if s.vf == 0 { if let Some(vf) = nahFertig(welt, z, &s, mapVehicleFactory) { s.vf = vf; } }
-            // die Hauptbasis hatte sie stillgelegt, bevor sie hierher gehoerte (Mission cm03: kein Robo-Miner, keine Mine)
-            if s.vf != 0 && t % 2000 < 400 && welt.GetCurAction(s.vf) == moDone && !welt.IsBusy(s.vf) && !welt.HasWorkers(s.vf) { welt.DoUnIdle(s.vf); }
-            for i in 0..2 { if s.cv[i] != 0 && !welt.IsLive(s.cv[i]) { s.cv[i] = 0; } }
-            // Zustand alle 6000 Ticks in die Spur
-            if t % 6000 < 400 {
-                let b = s.baken[..s.nb].first().copied().unwrap_or(0);
-                let bl = welt.Location(b); let (bx, by) = (edX(welt, z, bl), edY(welt, z, bl));
-                let (m, tk) = (mineAuf(welt, bl), nahDa(welt, z, &s, mapTokamak));
-                let ot = welt.GetOreType(b);
-                melde(welt, z, "zweitbasis", mapNone, s.x, s.y, &format!("Zweite Basis Stand: Bake {} bei {},{} Sorte {} Mine {} | Tokamak {} | Fabrik {} Miner {} | offen {}", b, bx, by, ot, m, tk, s.vf, s.rm, nahOffen(z, &s, 0)));
-            }
-            // je Schritt hoechstens ein Auftrag, und erst wenn keiner offen ist (die Gruppe baut nacheinander)
-            if nahOffen(z, &s, 0) { return s; }
-            let bauen = |welt: &mut dyn Welt, z: &mut Zustand, s: &mut Zb, typ: i32, txt: &str| -> bool {
-                if !kitMoeglich(welt, z, typ) { return false; }
-                let k = welt.GetOreCost(typ, z.spieler);
-                if l.erz < k { s.bedarf = k; s.bedarfSeit = welt.Tick(); warte(welt, z, s, format!("Zweite Basis wartet auf Erz fuer {}: {} von {}", txt, l.erz, k)); return true; }
-                postenBei(welt, z, typ, s.x, s.y, &format!("{} (zweite Basis der Mission)", txt)); true
-            };
-            // Kraftwerk
-            if !nahDa(welt, z, &s, mapTokamak) && !nahDa(welt, z, &s, mapSolarPowerArray) && !nahDa(welt, z, &s, mapGeothermalPlant) {
-                if bauen(welt, z, &mut s, mapTokamak, "Tokamak") { return s; }
-            }
-            // Schmelze zur Bake (Seltenerz-Schmelze bei Seltenerz, sobald erforscht)
-            let bake = s.baken[..s.nb].iter().copied().find(|&b| welt.IsLive(b));
-            if let Some(b) = bake {
-                let selten = welt.GetOreType(b) == 1;
-                let typ = if selten { mapRareOreSmelter } else { mapCommonOreSmelter };
-                if !nahDa(welt, z, &s, typ) {
-                    if !kitMoeglich(welt, z, typ) { warte(welt, z, &mut s, "Zweite Basis wartet auf die Forschung fuer die Seltenerz-Schmelze".into()); }
-                    else if bauen(welt, z, &mut s, typ, if selten { "Seltenerz-Schmelze" } else { "Schmelze" }) { return s; }
-                }
-            }
-            // Fahrzeugfabrik (Robo-Miner und Lastwagen baut die Basis selbst)
-            if !nahDa(welt, z, &s, mapVehicleFactory) { if bauen(welt, z, &mut s, mapVehicleFactory, "Fahrzeugfabrik") { return s; } }
-            // Mine: Robo-Miner aus der eigenen Fabrik an die Bake
-            if let Some(b) = bake {
-                let bl = welt.Location(b);
-                let st = if welt.GetOreType(b) == 1 { mapRareOreSmelter } else { mapCommonOreSmelter };
-                let schmelzeDa = nahFertig(welt, z, &s, st).is_some();
-                if schmelzeDa && !mineAuf(welt, bl) {
-                    let typ = if welt.GetOreType(b) == 1 { mapRareOreMine } else { mapCommonOreMine };
-                    if s.rm != 0 && (!welt.IsLive(s.rm) || welt.GetType(s.rm) != mapRoboMiner) { s.rm = 0; }
-                    if s.rm == 0 {
-                        // ein neuer Robo-Miner an der eigenen Fabrik
-                        s.rm = welt.PlayerVehicleEnum(p).into_iter().find(|&u| welt.GetType(u) == mapRoboMiner && !welt.IsBusy(u) && welt.GetCurAction(u) == moDone && !gehoertBasis(z, u) && {
-                            let lo = welt.Location(u); (edX(welt, z, lo) - s.x).pow(2) + (edY(welt, z, lo) - s.y).pow(2) <= BASIS_UMKREIS * BASIS_UMKREIS }).unwrap_or(0);
-                    }
-                    if s.rm != 0 {
-                        if t - s.minerSeit > 3000 && !welt.IsBusy(s.rm) {
-                            let ecke = super::erz::minenEcke(welt, z, bl); welt.DoBuild(s.rm, typ, ecke); s.minerSeit = t;
-                            let (mx, my) = (edX(welt, z, bl), edY(welt, z, bl));
-                            melde(welt, z, "zweitbasis", typ, mx, my, &format!("Robo-Miner {} baut die Mine der zweiten Basis", s.rm));
-                        }
-                    } else if s.vf != 0 && !welt.IsBusy(s.vf) && t - s.minerSeit > 3000 && l.erz >= welt.GetOreCost(mapRoboMiner, p) {
-                        welt.DoProduce(s.vf, mapRoboMiner, mapNone); s.minerSeit = t;
-                        melde(welt, z, "zweitbasis", mapRoboMiner, s.x, s.y, "Robo-Miner in der Fabrik der zweiten Basis");
-                    }
-                    return s;
-                }
-                // Lastwagen: zwei aus der eigenen Fabrik, sobald die Mine steht
-                let eigene = [mapCommonOreMine, mapRareOreMine].iter().any(|&mt| welt.PlayerBuildingEnum(p, mt).into_iter().any(|m| { let ml = welt.Location(m); ml.x == bl.x && ml.y == bl.y }));
-                if mineAuf(welt, bl) && !eigene { warte(welt, z, &mut s, "Zweite Basis: auf ihrer Bake steht eine fremde Mine".into()); }
-                if eigene && s.vf != 0 && !welt.IsBusy(s.vf) && t - s.lkwSeit > 2000 {
-                    let n = welt.PlayerVehicleEnum(p).into_iter().filter(|&u| welt.GetType(u) == mapCargoTruck && {
-                        let lo = welt.Location(u); (edX(welt, z, lo) - s.x).pow(2) + (edY(welt, z, lo) - s.y).pow(2) <= BASIS_UMKREIS * BASIS_UMKREIS }).count();
-                    if n < 2 && l.erz >= welt.GetOreCost(mapCargoTruck, p) {
-                        welt.DoProduce(s.vf, mapCargoTruck, mapNone); s.lkwSeit = t;
-                        melde(welt, z, "zweitbasis", mapCargoTruck, s.x, s.y, &format!("Lastwagen {} in der Fabrik der zweiten Basis", n + 1));
-                        return s;
-                    }
-                }
-            }
-            // Wache (Nutzer 2026-11-22: "die 2. Basis hatte keinerlei Fahrzeuge zur Verteidigung"): eigene Kampffahrzeuge aus der
-            // eigenen Fabrik, bestes Fahrgestell und Waffe wie die Hauptbasis (aufstieg), vier -- sechs unter Bedrohung
-            if PAR(p).zbWache > 0.0 && s.vf != 0 && welt.IsLive(s.vf) && nahFertig(welt, z, &s, mapVehicleFactory).is_some() {
-                if s.wache == 0 {
-                    s.wache = welt.CreateFightGroup(p);
-                    let r = 6;
-                    let (a, b) = (engine(welt, z, s.x - r, s.y - r), engine(welt, z, s.x + r, s.y + r));
-                    welt.SetRect(s.wache, Rect::new(a, b));
-                    welt.DoGuardRect(s.wache);
-                }
-                let mut drin: Vec<Id> = welt.GroupEnumerator(s.wache).into_iter().filter(|&u| welt.IsLive(u)).collect();
-                drin.dedup();
-                // neue Kampffahrzeuge an der Basis ohne Gruppe aufnehmen
-                for u in welt.PlayerVehicleEnum(p) {
-                    if drin.contains(&u) || !welt.IsLive(u) || !kaempfer(welt, u) || welt.GetCurAction(u) != moDone { continue; }
-                    let lo = welt.Location(u);
-                    if (edX(welt, z, lo) - s.x).pow(2) + (edY(welt, z, lo) - s.y).pow(2) > 144 { continue; }
-                    if [z.wache, z.sammel, z.angriff, z.angriff2, z.eingreif].iter().any(|&g| g != 0 && inGruppeG(welt, g, u)) { continue; }
-                    welt.TakeUnit(s.wache, u); drin.push(u);
-                    let ut = welt.GetType(u);
-                    melde(welt, z, "zweitbasis", ut, s.x, s.y, &format!("Wache der zweiten Basis: Fahrzeug {} ({} von ihr)", u, drin.len()));
-                }
-                let soll = (if z.bedrohung >= 50 { PAR(p).zbWacheDruck } else { PAR(p).zbWache }).max(0.0) as usize;
-                if drin.len() < soll && !welt.IsBusy(s.vf) && welt.GetCurAction(s.vf) == moDone && t - s.wacheSeit > 1500 {
-                    let fz = { let f = fahrgestellWahl(welt, z, l.selten); if f == 0 { mapLynx } else { f } };
-                    let fs = welt.GetRareOreCost(fz, p);
-                    let w = waffeWahl(welt, z, fz, l.selten - fs);
-                    let k = welt.GetOreCost(fz, p) + welt.GetOreCost(w, p);
-                    if einheitErforscht(welt, z, fz) && l.erz >= k {
-                        welt.DoProduce(s.vf, fz, w); s.wacheSeit = t;
-                        let (nf, nw) = (name(welt, fz), name(welt, w));
-                        melde(welt, z, "zweitbasis", fz, s.x, s.y, &format!("Wache der zweiten Basis: {} mit {} in Auftrag ({} von {})", nf, nw, drin.len() + 1, soll));
-                        return s;
-                    } else if l.erz < k { s.bedarf = k; s.bedarfSeit = t; }
-                }
-            }
-            // Tuerme: an den Zugaengen ihres Gebiets (gebietAuto, mauer.rs; die Mauern folgen, sobald ein Turm steht), sonst
-            // drei zum Feind hin
-            if l.erz >= 700 && nahFertig(welt, z, &s, mapVehicleFactory).is_some() {
-                if PAR(z.spieler).gebietAuto >= 0.5 {
-                    if let Some((x, y)) = super::mauer::zugangTurmBei(welt, z, s.x, s.y, BASIS_UMKREIS + 16) {
-                        let i = platzEintrag(welt, z, mapGuardPost, x, y);
-                        if i >= 0 {
-                            let ort = engine(welt, z, x, y);
-                            let waffe = eigeneWaffe(welt, z);
-                            welt.RecordBuilding(s.gruppe, ort, mapGuardPost, waffe);
-                            { let q = &mut z.plaetze[i as usize]; q.zustand = P_FAHRT; q.seit = t; q.convec = 0; }
-                            s.tuerme += 1;
-                            melde(welt, z, "bau", mapGuardPost, x, y, "Zweite Basis: Wachturm am Zugang ihres Gebiets");
-                        }
-                    }
-                } else if s.tuerme < 3 && turmBei(welt, z, s.x, s.y) { s.tuerme += 1; }
-            }
-            if nahOffen(z, &s, 0) { return s; }
-            // eigenes Leben (Nutzer 2026-11-22: "Die Zweitbasis darf mehr Leben haben -- Wohnungen, bessere Tuerme, Nahrung.
-            // Eine eigenstaendige Basis."): Nahrung, Wohnen, Medizin, dann Kindergarten, Freizeit, DIRT, sobald erforscht; je
-            // ein Auftrag, der Reihe nach. Dazu zwei Tuerme in der Basis zum Feind hin (die beste Waffe, eigeneWaffe).
-            // Spinnenfabrik (Nutzer 2026-11-22: "Bau vorher die Fabrik in der zweiten Basis ein"): die Basis baut ihre Spinne selbst
-            let leben: [(i32, usize, &str); 10] = [(mapAgridome, 1, "Agrarkuppel"), (mapResidence, 1, "Wohnhaus"), (mapMedicalCenter, 1, "Medizinzentrum"),
-                (mapArachnidFactory, 1, "Spinnenfabrik"),
-                (mapResidence, 2, "Wohnhaus"), (mapNursery, 1, "Kindergarten"), (mapRecreationFacility, 1, "Freizeitzentrum"), (mapDIRT, 1, "DIRT"), (mapAgridome, 2, "Agrarkuppel"), (mapForum, 1, "Forum")];
-            for (typ0, soll, txt) in leben {
-                if typ0 == mapArachnidFactory && (PAR(p).spinnen < 0.5 || welt.IsEden(p)) { continue; }
-                // Wohnen: das beste erforschte Wohnmodul; gezaehlt werden alle Wohnarten
-                let typ = if typ0 == mapResidence { wohnTyp(welt, z, l) } else { typ0 };
-                let arten: Vec<i32> = if typ0 == mapResidence { vec![mapResidence, mapReinforcedResidence, mapAdvancedResidence] } else { vec![typ0] };
-                let n: usize = arten.iter().map(|&a| welt.PlayerBuildingEnum(p, a).into_iter().filter(|&u| { let lo = welt.Location(u); (edX(welt, z, lo) - s.x).pow(2) + (edY(welt, z, lo) - s.y).pow(2) <= BASIS_UMKREIS * BASIS_UMKREIS }).count()).sum();
-                if n >= soll || !kitMoeglich(welt, z, typ) { continue; }
-                if l.erz < welt.GetOreCost(typ, p) + 500 { s.bedarf = welt.GetOreCost(typ, p) + 500; s.bedarfSeit = t; return s; }
-                postenBei(welt, z, typ, s.x, s.y, &format!("{} (zweite Basis der Mission)", txt));
-                return s;
-            }
-            if s.innen < 2 && l.erz >= 1000 && turmBei(welt, z, s.x, s.y) { s.innen += 1; }
+        // selbststaendig: ihre Bereiche laufen in der Basis-Schleife (postenBau als Bauliste)
+        _ => {}
+    }
+    s
+}
+
+/// Bauliste des selbststaendigen Aussenpostens (Basis-Art BASIS_POSTEN, Bereich Bau auf Stufe Halten): laeuft in der
+/// Basis-Schleife mit der Basis im Zustand (z.bx = ihre Mitte, z.bau = ihre Gruppe, z.plaetze = ihre Plaetze) und sieht nur
+/// ihre Einheiten. Kraftwerk, Schmelze, Fahrzeugfabrik, Mine (Robo-Miner) und Lastwagen, Wache, Tuerme, dann ihr Leben.
+/// Je 400 Ticks ein Schritt, hoechstens ein Auftrag, und erst wenn keiner offen ist (die Gruppe baut nacheinander).
+pub fn postenBau(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
+    let nr = basisNr(z);
+    let zw = z.basen[nr].zweit;
+    if nr == 0 || zw <= 0 { return; }
+    let k = (zw - 1) as usize;
+    let mut s = zb(z.spieler, k);
+    let t = welt.Tick();
+    if s.groesse != 4 || s.phase < 5 || t < s.bauNaechste { return; }
+    s.bauNaechste = t + 400;
+    s.gruppe = z.bau;   // die Gruppe der Basis (nach einem Abbruch legt bauGruppe eine neue an)
+    let s2 = postenSchritt(welt, z, l, s);
+    setze(z.spieler, k, s2);
+}
+
+fn postenSchritt(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, mut s: Zb) -> Zb {
+    let t = welt.Tick();
+    let p = z.spieler;
+    let warte = |welt: &mut dyn Welt, z: &mut Zustand, s: &mut Zb, txt: String| {
+        if t - s.gemeldet >= 6000 { s.gemeldet = t; melde(welt, z, "zweitbasis", mapCommandCenter, s.x, s.y, &txt); }
+    };
+    // Einheiten nachfuehren
+    if s.sf != 0 && !welt.IsLive(s.sf) { s.sf = 0; }
+    if s.sf == 0 { if let Some(sf) = nahFertig(welt, z, &s, mapStructureFactory) { s.sf = sf; } }   // die Gruppe der Basis nimmt sie auf (bauGruppe)
+    if s.vf != 0 && !welt.IsLive(s.vf) { s.vf = 0; }
+    if s.vf == 0 { if let Some(vf) = nahFertig(welt, z, &s, mapVehicleFactory) { s.vf = vf; } }
+    // die Hauptbasis hatte sie stillgelegt, bevor sie hierher gehoerte (Mission cm03: kein Robo-Miner, keine Mine)
+    if s.vf != 0 && t % 2000 < 400 && welt.GetCurAction(s.vf) == moDone && !welt.IsBusy(s.vf) && !welt.HasWorkers(s.vf) { welt.DoUnIdle(s.vf); }
+    for i in 0..2 { if s.cv[i] != 0 && !welt.IsLive(s.cv[i]) { s.cv[i] = 0; } }
+    // Zustand alle 6000 Ticks in die Spur
+    if t % 6000 < 400 {
+        let b = s.baken[..s.nb].first().copied().unwrap_or(0);
+        let bl = welt.Location(b); let (bx, by) = (edX(welt, z, bl), edY(welt, z, bl));
+        let (m, tk) = (mineAuf(welt, bl), nahDa(welt, z, &s, mapTokamak));
+        let ot = welt.GetOreType(b);
+        melde(welt, z, "zweitbasis", mapNone, s.x, s.y, &format!("Zweite Basis Stand: Bake {} bei {},{} Sorte {} Mine {} | Tokamak {} | Fabrik {} Miner {} | offen {}", b, bx, by, ot, m, tk, s.vf, s.rm, nahOffen(z, &s, 0)));
+    }
+    // je Schritt hoechstens ein Auftrag, und erst wenn keiner offen ist (die Gruppe baut nacheinander)
+    if nahOffen(z, &s, 0) { return s; }
+    let bauen = |welt: &mut dyn Welt, z: &mut Zustand, s: &mut Zb, typ: i32, txt: &str| -> bool {
+        if !kitMoeglich(welt, z, typ) { return false; }
+        let k = welt.GetOreCost(typ, z.spieler);
+        if l.erz < k { s.bedarf = k; s.bedarfSeit = welt.Tick(); warte(welt, z, s, format!("Zweite Basis wartet auf Erz fuer {}: {} von {}", txt, l.erz, k)); return true; }
+        postenBei(welt, z, typ, s.x, s.y, &format!("{} (zweite Basis der Mission)", txt)); true
+    };
+    // Kraftwerk
+    if !nahDa(welt, z, &s, mapTokamak) && !nahDa(welt, z, &s, mapSolarPowerArray) && !nahDa(welt, z, &s, mapGeothermalPlant) {
+        if bauen(welt, z, &mut s, mapTokamak, "Tokamak") { return s; }
+    }
+    // Schmelze zur Bake (Seltenerz-Schmelze bei Seltenerz, sobald erforscht)
+    let bake = s.baken[..s.nb].iter().copied().find(|&b| welt.IsLive(b));
+    if let Some(b) = bake {
+        let selten = welt.GetOreType(b) == 1;
+        let typ = if selten { mapRareOreSmelter } else { mapCommonOreSmelter };
+        if !nahDa(welt, z, &s, typ) {
+            if !kitMoeglich(welt, z, typ) { warte(welt, z, &mut s, "Zweite Basis wartet auf die Forschung fuer die Seltenerz-Schmelze".into()); }
+            else if bauen(welt, z, &mut s, typ, if selten { "Seltenerz-Schmelze" } else { "Schmelze" }) { return s; }
         }
     }
+    // Fahrzeugfabrik (Robo-Miner und Lastwagen baut die Basis selbst)
+    if !nahDa(welt, z, &s, mapVehicleFactory) { if bauen(welt, z, &mut s, mapVehicleFactory, "Fahrzeugfabrik") { return s; } }
+    // Mine: Robo-Miner aus der eigenen Fabrik an die Bake
+    if let Some(b) = bake {
+        let bl = welt.Location(b);
+        let st = if welt.GetOreType(b) == 1 { mapRareOreSmelter } else { mapCommonOreSmelter };
+        let schmelzeDa = nahFertig(welt, z, &s, st).is_some();
+        if schmelzeDa && !mineAuf(welt, bl) {
+            let typ = if welt.GetOreType(b) == 1 { mapRareOreMine } else { mapCommonOreMine };
+            if s.rm != 0 && (!welt.IsLive(s.rm) || welt.GetType(s.rm) != mapRoboMiner) { s.rm = 0; }
+            if s.rm == 0 {
+                // ein neuer Robo-Miner an der eigenen Fabrik
+                s.rm = welt.PlayerVehicleEnum(p).into_iter().find(|&u| welt.GetType(u) == mapRoboMiner && !welt.IsBusy(u) && welt.GetCurAction(u) == moDone && !gehoertBasis(z, u) && {
+                    let lo = welt.Location(u); (edX(welt, z, lo) - s.x).pow(2) + (edY(welt, z, lo) - s.y).pow(2) <= BASIS_UMKREIS * BASIS_UMKREIS }).unwrap_or(0);
+            }
+            if s.rm != 0 {
+                if t - s.minerSeit > 3000 && !welt.IsBusy(s.rm) {
+                    let ecke = super::erz::minenEcke(welt, z, bl); welt.DoBuild(s.rm, typ, ecke); s.minerSeit = t;
+                    let (mx, my) = (edX(welt, z, bl), edY(welt, z, bl));
+                    melde(welt, z, "zweitbasis", typ, mx, my, &format!("Robo-Miner {} baut die Mine der zweiten Basis", s.rm));
+                }
+            } else if s.vf != 0 && !welt.IsBusy(s.vf) && t - s.minerSeit > 3000 && l.erz >= welt.GetOreCost(mapRoboMiner, p) {
+                welt.DoProduce(s.vf, mapRoboMiner, mapNone); s.minerSeit = t;
+                melde(welt, z, "zweitbasis", mapRoboMiner, s.x, s.y, "Robo-Miner in der Fabrik der zweiten Basis");
+            }
+            return s;
+        }
+        // Lastwagen: zwei aus der eigenen Fabrik, sobald die Mine steht
+        let eigene = [mapCommonOreMine, mapRareOreMine].iter().any(|&mt| welt.PlayerBuildingEnum(p, mt).into_iter().any(|m| { let ml = welt.Location(m); ml.x == bl.x && ml.y == bl.y }));
+        if mineAuf(welt, bl) && !eigene { warte(welt, z, &mut s, "Zweite Basis: auf ihrer Bake steht eine fremde Mine".into()); }
+        if eigene && s.vf != 0 && !welt.IsBusy(s.vf) && t - s.lkwSeit > 2000 {
+            let n = welt.PlayerVehicleEnum(p).into_iter().filter(|&u| welt.GetType(u) == mapCargoTruck && {
+                let lo = welt.Location(u); (edX(welt, z, lo) - s.x).pow(2) + (edY(welt, z, lo) - s.y).pow(2) <= BASIS_UMKREIS * BASIS_UMKREIS }).count();
+            if n < 2 && l.erz >= welt.GetOreCost(mapCargoTruck, p) {
+                welt.DoProduce(s.vf, mapCargoTruck, mapNone); s.lkwSeit = t;
+                melde(welt, z, "zweitbasis", mapCargoTruck, s.x, s.y, &format!("Lastwagen {} in der Fabrik der zweiten Basis", n + 1));
+                return s;
+            }
+        }
+    }
+    // Wache (Nutzer 2026-11-22: "die 2. Basis hatte keinerlei Fahrzeuge zur Verteidigung"): eigene Kampffahrzeuge aus der
+    // eigenen Fabrik, bestes Fahrgestell und Waffe wie die Hauptbasis (aufstieg), vier -- sechs unter Bedrohung
+    if PAR(p).zbWache > 0.0 && s.vf != 0 && welt.IsLive(s.vf) && nahFertig(welt, z, &s, mapVehicleFactory).is_some() {
+        if s.wache == 0 {
+            s.wache = welt.CreateFightGroup(p);
+            let r = 6;
+            let (a, b) = (engine(welt, z, s.x - r, s.y - r), engine(welt, z, s.x + r, s.y + r));
+            welt.SetRect(s.wache, Rect::new(a, b));
+            welt.DoGuardRect(s.wache);
+        }
+        let mut drin: Vec<Id> = welt.GroupEnumerator(s.wache).into_iter().filter(|&u| welt.IsLive(u)).collect();
+        drin.dedup();
+        // neue Kampffahrzeuge an der Basis ohne Gruppe aufnehmen
+        for u in welt.PlayerVehicleEnum(p) {
+            if drin.contains(&u) || !welt.IsLive(u) || !kaempfer(welt, u) || welt.GetCurAction(u) != moDone { continue; }
+            let lo = welt.Location(u);
+            if (edX(welt, z, lo) - s.x).pow(2) + (edY(welt, z, lo) - s.y).pow(2) > 144 { continue; }
+            if [z.wache, z.sammel, z.angriff, z.angriff2, z.eingreif].iter().any(|&g| g != 0 && inGruppeG(welt, g, u)) { continue; }
+            welt.TakeUnit(s.wache, u); drin.push(u);
+            let ut = welt.GetType(u);
+            melde(welt, z, "zweitbasis", ut, s.x, s.y, &format!("Wache der zweiten Basis: Fahrzeug {} ({} von ihr)", u, drin.len()));
+        }
+        let soll = (if z.bedrohung >= 50 { PAR(p).zbWacheDruck } else { PAR(p).zbWache }).max(0.0) as usize;
+        if drin.len() < soll && !welt.IsBusy(s.vf) && welt.GetCurAction(s.vf) == moDone && t - s.wacheSeit > 1500 {
+            let fz = { let f = fahrgestellWahl(welt, z, l.selten); if f == 0 { mapLynx } else { f } };
+            let fs = welt.GetRareOreCost(fz, p);
+            let w = waffeWahl(welt, z, fz, l.selten - fs);
+            let k = welt.GetOreCost(fz, p) + welt.GetOreCost(w, p);
+            if einheitErforscht(welt, z, fz) && l.erz >= k {
+                welt.DoProduce(s.vf, fz, w); s.wacheSeit = t;
+                let (nf, nw) = (name(welt, fz), name(welt, w));
+                melde(welt, z, "zweitbasis", fz, s.x, s.y, &format!("Wache der zweiten Basis: {} mit {} in Auftrag ({} von {})", nf, nw, drin.len() + 1, soll));
+                return s;
+            } else if l.erz < k { s.bedarf = k; s.bedarfSeit = t; }
+        }
+    }
+    // Tuerme: an den Zugaengen ihres Gebiets (gebietAuto, mauer.rs; die Mauern folgen, sobald ein Turm steht), sonst
+    // drei zum Feind hin
+    if l.erz >= 700 && nahFertig(welt, z, &s, mapVehicleFactory).is_some() {
+        if PAR(z.spieler).gebietAuto >= 0.5 {
+            if let Some((x, y)) = super::mauer::zugangTurmBei(welt, z, s.x, s.y, BASIS_UMKREIS + 16) {
+                let i = platzEintrag(welt, z, mapGuardPost, x, y);
+                if i >= 0 {
+                    let ort = engine(welt, z, x, y);
+                    let waffe = eigeneWaffe(welt, z);
+                    welt.RecordBuilding(z.bau, ort, mapGuardPost, waffe);
+                    { let q = &mut z.plaetze[i as usize]; q.zustand = P_FAHRT; q.seit = t; q.convec = 0; }
+                    s.tuerme += 1;
+                    melde(welt, z, "bau", mapGuardPost, x, y, "Zweite Basis: Wachturm am Zugang ihres Gebiets");
+                }
+            }
+        } else if s.tuerme < 3 && turmBei(welt, z, s.x, s.y) { s.tuerme += 1; }
+    }
+    if nahOffen(z, &s, 0) { return s; }
+    // eigenes Leben (Nutzer 2026-11-22: "Die Zweitbasis darf mehr Leben haben -- Wohnungen, bessere Tuerme, Nahrung.
+    // Eine eigenstaendige Basis."): Nahrung, Wohnen, Medizin, dann Kindergarten, Freizeit, DIRT, sobald erforscht; je
+    // ein Auftrag, der Reihe nach. Dazu zwei Tuerme in der Basis zum Feind hin (die beste Waffe, eigeneWaffe).
+    // Spinnenfabrik (Nutzer 2026-11-22: "Bau vorher die Fabrik in der zweiten Basis ein"): die Basis baut ihre Spinne selbst
+    let leben: [(i32, usize, &str); 10] = [(mapAgridome, 1, "Agrarkuppel"), (mapResidence, 1, "Wohnhaus"), (mapMedicalCenter, 1, "Medizinzentrum"),
+        (mapArachnidFactory, 1, "Spinnenfabrik"),
+        (mapResidence, 2, "Wohnhaus"), (mapNursery, 1, "Kindergarten"), (mapRecreationFacility, 1, "Freizeitzentrum"), (mapDIRT, 1, "DIRT"), (mapAgridome, 2, "Agrarkuppel"), (mapForum, 1, "Forum")];
+    for (typ0, soll, txt) in leben {
+        if typ0 == mapArachnidFactory && (PAR(p).spinnen < 0.5 || welt.IsEden(p)) { continue; }
+        // Wohnen: das beste erforschte Wohnmodul; gezaehlt werden alle Wohnarten
+        let typ = if typ0 == mapResidence { wohnTyp(welt, z, l) } else { typ0 };
+        let arten: Vec<i32> = if typ0 == mapResidence { vec![mapResidence, mapReinforcedResidence, mapAdvancedResidence] } else { vec![typ0] };
+        let n: usize = arten.iter().map(|&a| welt.PlayerBuildingEnum(p, a).into_iter().filter(|&u| { let lo = welt.Location(u); (edX(welt, z, lo) - s.x).pow(2) + (edY(welt, z, lo) - s.y).pow(2) <= BASIS_UMKREIS * BASIS_UMKREIS }).count()).sum();
+        if n >= soll || !kitMoeglich(welt, z, typ) { continue; }
+        if l.erz < welt.GetOreCost(typ, p) + 500 { s.bedarf = welt.GetOreCost(typ, p) + 500; s.bedarfSeit = t; return s; }
+        postenBei(welt, z, typ, s.x, s.y, &format!("{} (zweite Basis der Mission)", txt));
+        return s;
+    }
+    if s.innen < 2 && l.erz >= 1000 && turmBei(welt, z, s.x, s.y) { s.innen += 1; }
     s
 }
 
@@ -908,13 +1408,13 @@ fn kitLaden(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, s: &mut Zb, j: usize
         // ein eigens gebauter ConVec (Nummer hoeher als beim Auftrag, nie in der Gruppe der Hauptbasis): ConVecs aus der
         // Gruppe zu holen liess das Original abstuerzen (0x42A13F)
         let andere = s.cv;
-        let frei = if s.cvWarte[j] > 0 { welt.PlayerVehicleEnum(p).into_iter().find(|&u| welt.GetType(u) == mapConVec && u > s.cvWarte[j] && !gehoertBasis(z, u)
+        let frei = if s.cvWarte[j] > 0 { welt.PlayerVehicleEnum(p).into_iter().find(|&u| welt.GetType(u) == mapConVec && bestandNeu(p, s.k, j, u) && !gehoertBasis(z, u)
             && !andere.contains(&u) && !(z.bauAn != 0 && inGruppe(welt, z.bau, u))) } else { None };
         let Some(u) = frei else {
             // bestellen (neu, wenn der Auftrag nach 8000 Ticks nichts gebracht hat)
             if (s.cvWarte[j] == 0 || t - s.kitSeit[j] > 8000) && l.erz >= welt.GetOreCost(mapConVec, p) {
                 let vf = l.vfs.iter().copied().take(l.vfAnzahl.max(0) as usize).find(|&v| v != 0 && !welt.IsBusy(v) && welt.HasPower(v) && welt.HasWorkers(v));
-                if let Some(v) = vf { s.cvWarte[j] = hoechsteEinheit(welt); welt.DoProduce(v, mapConVec, mapNone); s.kitSeit[j] = t;
+                if let Some(v) = vf { s.cvWarte[j] = hoechsteEinheit(welt).max(1); bestandMerken(welt, p, s.k, j); welt.DoProduce(v, mapConVec, mapNone); s.kitSeit[j] = t;
                     melde(welt, z, "zweitbasis", mapConVec, s.x, s.y, "ConVec fuer die zweite Basis in Auftrag"); }
             }
             return false;
@@ -927,7 +1427,9 @@ fn kitLaden(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, s: &mut Zb, j: usize
     let sfs: Vec<Id> = welt.PlayerBuildingEnum(p, mapStructureFactory).into_iter().filter(|&u| !gehoertBasis(z, u) && welt.GetCurAction(u) != moObjWait).collect();
     let mut bucht: Option<(Id, i32)> = None;
     for &f in &sfs { for b in 0..6 { if welt.GetFactoryCargo(f, b) == typ { bucht = Some((f, b)); } } }
-    if std::env::var("OP2KI_ZB_DIAG").is_ok() && t % 2000 < 40 {
+    // einmal je Thread lesen (wie OP2KI_PROFIL/OP2KI_KAMERA), nicht je Schritt -- Bufke, GitHub fefi-byte/op2-ki#2
+    thread_local! { static AN: bool = std::env::var("OP2KI_ZB_DIAG").is_ok(); }
+    if AN.with(|a| *a) && t % 2000 < 40 {
         let cl = welt.Location(c);
         let d: Vec<String> = sfs.iter().map(|&f| { let dk = welt.GetDockLocation(f); let b: Vec<i32> = (0..6).map(|b| welt.GetFactoryCargo(f, b)).collect(); format!("SF {} dock {},{} busy {} bays {:?}", f, dk.x, dk.y, welt.IsBusy(f), b) }).collect();
         let (ak, la) = (welt.GetCurAction(c), welt.GetCargo(c));
@@ -1033,8 +1535,9 @@ mod tests {
         z.spieler = 1;
         // Groesse 0 (automatische Zweitbasis): gehoert noch der Startbasis
         setze(1, 0, Zb { groesse: 0, phase: 2, x: 10, y: 10, sf: 7, ..Zb::default() });
-        // Groesse 4 im Konvoi: eigene Strukturfabrik 8, ConVec 2 bestellt ab Nummer 50
-        setze(1, 2, Zb { groesse: 4, phase: 2, x: 100, y: 100, sf: 8, cv: [9, 0], cvWarte: [40, 50], ..Zb::default() });
+        // Groesse 4 im Konvoi: eigene Strukturfabrik 8, ConVec 2 bestellt (beim Auftrag gab es 45 und 51 schon nicht/doch)
+        setze(1, 2, Zb { groesse: 4, phase: 2, x: 100, y: 100, sf: 8, cv: [9, 0], cvWarte: [40, 50], k: 2, nr: 1, ..Zb::default() });
+        BESTAND.with(|b| { b.borrow_mut()[1][2][0] = vec![45]; b.borrow_mut()[1][2][1] = vec![45, 52]; });
         let a = Zuordnung::von(&z);
         assert_eq!(a.eigen(7), None);
         assert_eq!(a.eigen(8), Some(2));
@@ -1042,16 +1545,47 @@ mod tests {
         assert_eq!(a.eigen(0), None);
         assert_eq!(a.bestellt(mapConVec, 51), Some(2));
         assert_eq!(a.bestellt(mapConVec, 45), None, "ConVec 1 ist schon zugeordnet, sein Auftrag zaehlt nicht mehr");
+        assert_eq!(a.bestellt(mapConVec, 52), None, "52 gab es beim Auftrag schon");
         assert_eq!(a.bestellt(mapEarthworker, 51), None);
         assert_eq!(a.gebiet(110, 120), Some(2));
         assert_eq!(a.gebiet(10, 10), None);
         assert!(gehoertBasis(&z, 8) && !gehoertBasis(&z, 7));
         // vor dem Konvoi kein Gebiet
-        setze(1, 2, Zb { groesse: 4, phase: 1, x: 100, y: 100, ..Zb::default() });
+        setze(1, 2, Zb { groesse: 4, phase: 1, x: 100, y: 100, k: 2, nr: 1, ..Zb::default() });
         assert_eq!(Zuordnung::von(&z).gebiet(100, 100), None);
+        // ohne Basis-Eintrag (nr 0) zaehlt der Posten nicht
+        setze(1, 2, Zb { groesse: 4, phase: 2, x: 100, y: 100, sf: 8, ..Zb::default() });
+        assert_eq!(Zuordnung::von(&z).eigen(8), None);
         // andere Spieler sehen nichts davon
         z.spieler = 2;
         assert_eq!(Zuordnung::von(&z).gebiet(100, 100), None);
+        zuruecksetzen_zweitbasis();
+    }
+    #[test]
+    fn zuordnung_der_automatischen_zweitbasis() {
+        zuruecksetzen_zweitbasis();
+        let mut z = Zustand::null();
+        z.spieler = 1; z.bx = 10; z.by = 10;
+        // ohne Eintrag (zbInstanz aus): gehoert der Startbasis
+        setze(1, 0, Zb { groesse: 0, phase: 2, x: 50, y: 10, ..Zb::default() });
+        assert_eq!(Zuordnung::von(&z).naechsteZweit(50, 12), None);
+        // mit Eintrag Art BASIS_ZWEIT: Gebaeude, die naeher an ihr als an der Startbasis stehen, im Umkreis BASIS_UMKREIS
+        let nr = neueBasis(&mut z, BASIS_ZWEIT, 50, 10, 1).unwrap();
+        z.basen[nr].gruendung = 1;
+        setze(1, 0, Zb { groesse: 0, phase: 2, x: 50, y: 10, nr, ..Zb::default() });
+        let a = Zuordnung::von(&z);
+        assert_eq!(a.naechsteZweit(50, 12), Some(0));
+        assert_eq!(a.naechsteZweit(35, 10), Some(0), "naeher an ihr (15) als an der Startbasis (25)");
+        assert_eq!(a.naechsteZweit(25, 10), None, "naeher an der Startbasis");
+        assert_eq!(a.naechsteZweit(50, 10 + BASIS_UMKREIS + 1), None, "ausserhalb ihres Umkreises");
+        assert_eq!(a.gebiet(50, 10), None, "kein Gebiet fuer alle Einheiten wie beim Aussenposten");
+        assert_eq!(a.eigen(7), None);
+        // in Gruendung (Eintrag ruht) oder vor der Gruendung (Phase 0): nichts
+        z.basen[nr].gruendung = 0;
+        assert_eq!(Zuordnung::von(&z).naechsteZweit(50, 12), None);
+        z.basen[nr].gruendung = 1;
+        setze(1, 0, Zb { groesse: 0, phase: 0, x: 50, y: 10, nr, ..Zb::default() });
+        assert_eq!(Zuordnung::von(&z).naechsteZweit(50, 12), None);
         zuruecksetzen_zweitbasis();
     }
 }

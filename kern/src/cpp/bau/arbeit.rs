@@ -271,7 +271,7 @@ pub(super) fn stromUmverteilen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, s
             for u in welt.PlayerBuildingEnum(sp, typ) {
                 if !welt.IsLive(u) || welt.GetCurAction(u) != moDone || welt.IsBusy(u) { continue; }
                 if !welt.HasPower(u) { if r > rOhne { rOhne = r; ohne = u; } }
-                else if r < rWeg && typ != mapGuardPost && !(erzVerlustBeiStill(welt, z, l, u) > 0) && !super::super::zweitbasis::amPosten(welt, z, u) { rWeg = r; weg = u; } // Tuerme halten die Kolonie, sie bleiben an
+                else if r < rWeg && typ != mapGuardPost && !(erzVerlustBeiStill(welt, z, l, u) > 0) && !super::super::zweitbasis::nichtStart(&*welt, z, u) { rWeg = r; weg = u; } // Tuerme halten die Kolonie, sie bleiben an
             }
         }
         if ohne != 0 && weg != 0 && rWeg + 5 < rOhne {
@@ -313,12 +313,12 @@ pub(super) fn personalErheben(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, sp
             };
             // Missionsmodus: unbesetzte Gebaeude der zweiten Basis zuerst (+30), sie ist sonst nie dran (cm03 Original: ihre
             // Fahrzeugfabrik, Strukturfabrik und Agrarkuppel standen ohne Personal, die Mine kam nie)
-            let r = if super::super::zweitbasis::amPosten(welt, z, u) { r + 30 } else { r };
+            let r = if super::super::zweitbasis::nichtStart(&*welt, z, u) { r + 30 } else { r };
             if arbN > 0 && !welt.HasWorkers(u) { if r > rFehlt && !ausserhalb { rFehlt = r; fehlt = u; } }
             else if wissN > 0 && !welt.HasScientists(u) { if r > rFehltWiss && !ausserhalb { rFehltWiss = r; fehltWiss = u; } }
             // Missionsmodus: die Gebaeude einer unabhaengigen zweiten Basis nicht stilllegen (cm03 Original: ihre Fahrzeugfabrik
             // stand still, der Robo-Miner fuer ihre Mine kam nie)
-            else if arbN > 0 && r < rOpfer && typ != mapCommandCenter && !(erzVerlustBeiStill(welt, z, l, u) > 0) && !super::super::zweitbasis::amPosten(welt, z, u) { rOpfer = r; opfer = u; }
+            else if arbN > 0 && r < rOpfer && typ != mapCommandCenter && !(erzVerlustBeiStill(welt, z, l, u) > 0) && !super::super::zweitbasis::nichtStart(&*welt, z, u) { rOpfer = r; opfer = u; }
         }
     }
     Personal { fehlt, opfer, fehltWiss, rFehlt, rOpfer }
@@ -511,7 +511,7 @@ pub fn leerlauf(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
                 for bay in 0..6 { let k = welt.GetFactoryCargo(u, bay); if k > 0 && k != mapNone { kits = true; } }
                 if offen || kits { continue; }
             }
-            if super::super::zweitbasis::amPosten(welt, z, u) { continue; }   // Strukturfabrik der zweiten Basis
+            if super::super::zweitbasis::nichtStart(&*welt, z, u) { continue; }   // Strukturfabrik der zweiten Basis
             if typ == mapSpaceport && z.ziel == 1 && z.zielErreicht == 0 && hatTech(welt, z, TECH_RAUMFAHRT) { continue; } // gleich gebraucht
             if typ == mapSpaceport && !welt.IsEden(z.spieler) && hatTech(welt, z, 12201) { continue; } // baut EMP-Raketen
             if (typ == mapBasicLab || typ == mapStandardLab || typ == mapAdvancedLab) && welt.GetLabCurrentTopic(u) > 0 { continue; }

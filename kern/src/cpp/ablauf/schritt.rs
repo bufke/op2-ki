@@ -167,25 +167,39 @@ pub fn schritt(welt: &mut dyn Welt, z: &mut Zustand) {
     hinweis(welt, z, "ki::arbeitErheben"); arbeitErheben(welt, z, &mut l);      // nach dem letzten erhebe(): Arbeiter-Rangliste und Vormerkungen
     z.erzUeberschuss = if bilanz(welt, z, &l).engpassErz <= 0 { 1 } else { 0 };
     // Bereiche ueber die Rolle (Standard = bisheriger Code, Reihenfolge unveraendert). Was einer Basis gehoert, laeuft je
-    // Basis (zustand/basis.rs) und sieht die Welt durch ihre BasisWelt (basiswelt.rs; Schritt 6.2: bisher nur die Startbasis,
-    // die alles sieht); Personal, Kampf und das Gruenden sind spielerweit.
-    fuerJedeBasisIn(welt, z, |welt, z, _| rolle.bau(welt, z, &l));
+    // Basis (zustand/basis.rs) nach ihren Bereichsstufen und sieht die Welt durch ihre BasisWelt (basiswelt.rs): mit mehreren
+    // Basen nur ihre Einheiten (Schritt 6.3/6.4). Personal, Kampf und das Gruenden sind spielerweit; die Mauern an den
+    // Zugaengen plant die Startbasis fuer alle Basen (sieht dafuer alles).
+    let aus = Stufe::Aus;
+    // Lage je Basis (op2-ki#15): mit einer automatischen Zweitbasis zaehlt jede Basis ihre eigenen Gebaeude (lageJeBasis)
+    fuerJedeBasisIn(welt, z, |welt, z, _| if stufenAktiv(z).bau != aus { let lb = lageJeBasis(welt, z, &l); rolle.bau(welt, z, lb.as_ref().unwrap_or(&l)) });
     rolle.personal(welt, z, &l, t);
-    fuerJedeBasisIn(welt, z, |welt, z, _| rolle.fahrzeuge(welt, z, &l));
+    fuerJedeBasisIn(welt, z, |welt, z, _| if stufenAktiv(z).fahrzeuge != aus { let lb = lageJeBasis(welt, z, &l); rolle.fahrzeuge(welt, z, lb.as_ref().unwrap_or(&l)) });
     rolle.kampf(welt, z, &l);
-    fuerJedeBasisIn(welt, z, |welt, z, _| { rolle.reparatur(welt, z, &l); rolle.erz(welt, z, &l); });
+    fuerJedeBasisIn(welt, z, |welt, z, _| {
+        let st = stufenAktiv(z);
+        if st.reparatur == aus && st.erz == aus { return; }
+        let lb = lageJeBasis(welt, z, &l); let lb = lb.as_ref().unwrap_or(&l);
+        if st.reparatur != aus { rolle.reparatur(welt, z, lb); }
+        if st.erz != aus { rolle.erz(welt, z, lb); }
+    });
     rolle.zweitbasis(welt, z, &l);
     fuerJedeBasisIn(welt, z, |welt, z, _| {
-        rolle.verteidigung(welt, z);
-        rolle.kolonie(welt, z, &l);
-        rolle.roehren(welt, z, &l);
-        rolle.sonderbauten(welt, z);
+        let st = stufenAktiv(z);
+        if st.verteidigung != aus { super::super::basiswelt::ohneSicht(|| rolle.verteidigung(welt, z)); }
+        if st.kolonie == aus && st.roehren == aus && st.sonderbauten == aus { return; }
+        let lb = lageJeBasis(welt, z, &l); let lb = lb.as_ref().unwrap_or(&l);
+        if st.kolonie != aus { rolle.kolonie(welt, z, lb); }
+        if st.roehren != aus { rolle.roehren(welt, z, lb); }
+        if st.sonderbauten != aus { rolle.sonderbauten(welt, z); }
     });
     super::befehl::schritt(welt, z, &l);   // Befehle der Mission: Fahrzeuge der Phase, Phase fertig, Angriffsstand
     rolle.forschung(welt, z, &l);
     rolle.raumfahrt(welt, z, &l);
     if t >= z.naechsteSpur {
         z.naechsteSpur = t + SPUR_TAKT;
+        // Zwecke je Basis (op2-ki#8): nur Gewichte fuer Personal/Verteidigung/Aufgabe, aendern hier nichts am Spiel
+        hinweis(welt, z, "ki::zwecke"); super::super::zwecke::zweckeRechnen(welt, z); super::super::zwecke::spurBasen(welt, z);
         hinweis(welt, z, "ki::spur"); spur(welt, z, &l);
         daten::lage(welt, z, &l);   // Datensammler (OP2KI_DATEN), nur beobachten
         if welt.Tick() % 1000 < SPUR_TAKT { hinweis(welt, z, "ki::lkwDiagnose"); lkwDiagnose(welt, z); }

@@ -10,7 +10,6 @@ pub use baken::*;
 pub use routen::*;
 pub use selten::*;
 pub use fahrzeuge::*;
-use std::cell::Cell;
 
 const TECH_SELTENERZ: i32 = 5110; // FREMD aus Zeile 522
 const WERT_LYNX: i32 = 5; // FREMD aus Zeile 982
@@ -37,23 +36,14 @@ fn exy(welt: &mut dyn Welt, z: &Zustand, l: Loc) -> (i32, i32) {
     (x, y)
 }
 
-// C++ `static char t[140]` in fahrzeugWahl: der Text wird bei jedem Aufruf ueberschrieben, der Zeiger bleibt gueltig.
-// Nachbildung: ein einmal je Thread angelegter Puffer von 140 Byte (snprintf kuerzt auf 139 Zeichen).
-thread_local! {
-    static FZ_TEXT: Cell<*mut u8> = const { Cell::new(std::ptr::null_mut()) };
-}
-fn statischerText(s: &str) -> &'static str {
-    FZ_TEXT.with(|c| {
-        let mut p = c.get();
-        if p.is_null() {
-            p = Box::leak(Box::new([0u8; 140])).as_mut_ptr();
-            c.set(p);
-        }
-        let n = s.len().min(139);
-        // Text ist reines ASCII (Zahlen und feste Woerter), Kuerzen trennt kein Zeichen.
-        unsafe {
-            std::ptr::copy_nonoverlapping(s.as_ptr(), p, n);
-            std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n))
-        }
-    })
+// C++ `static char t[140]` in fahrzeugWahl (snprintf kuerzt auf 139 Zeichen). Frueher ein Thread-Puffer als &'static str
+// (unsound: der naechste Aufruf ueberschrieb den Text). Jetzt ein eigener String, weiter auf 139 Byte gekuerzt (an einer
+// Zeichengrenze), damit die Meldungen gleich bleiben. Reported-by: Bufke (GitHub fefi-byte/op2-ki#2).
+fn gekuerzterText(mut s: String) -> String {
+    if s.len() > 139 {
+        let mut n = 139;
+        while !s.is_char_boundary(n) { n -= 1; }
+        s.truncate(n);
+    }
+    s
 }

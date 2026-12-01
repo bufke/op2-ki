@@ -93,6 +93,7 @@ thread_local! {
     /// PAR wachePatrouille: aktueller Patrouillenpunkt (1-basiert) und Zahl der Punkte je Spieler
     static PATROUILLE: std::cell::RefCell<[Option<(usize, usize)>; 8]> = const { std::cell::RefCell::new([None; 8]) };
 }
+pub fn zuruecksetzen_fuehrung() { PATROUILLE.with(|p| *p.borrow_mut() = [None; 8]); }
 
 /// Plaetze von Wache und Sammelgruppe
 fn plaetzeBestimmen(welt: &mut dyn Welt, z: &mut Zustand) -> Plaetze {
@@ -146,7 +147,7 @@ fn plaetzeBestimmen(welt: &mut dyn Welt, z: &mut Zustand) -> Plaetze {
         if pm.wachePatrouille >= 0.5 && !angriff {
             let d = (r + 6.0).max(8.0);
             let grenze = (2.5 * d) as i32 + 12;
-            let start = euy.atan2(eux);
+            let start = libm::atan2(euy, eux);
             // Erzwege (Mine -> naechste Schmelze): dort parkt die Wache nicht, sie versperrte sonst die Lastwagen (cm03: das
             // Erz stand 18 000 Ticks still, zwei Punkte lagen an der Mine)
             let orte = |welt: &mut dyn Welt, typen: &[i32]| -> Vec<(f64, f64)> { let mut v = Vec::new();
@@ -164,7 +165,7 @@ fn plaetzeBestimmen(welt: &mut dyn Welt, z: &mut Zustand) -> Plaetze {
                 let w = start + k as f64 * std::f64::consts::FRAC_PI_4;
                 // nicht erreichbar (Fels, Wasser, hinter einer Wand): etwas naeher oder weiter versuchen
                 for dd in [d, d - 3.0, d + 3.0, d - 6.0] {
-                    let (px, py) = (((z.bx as f64 + w.cos() * dd + 0.5) as i32).clamp(3, b - 4), ((z.by as f64 + w.sin() * dd + 0.5) as i32).clamp(3, h - 4));
+                    let (px, py) = (((z.bx as f64 + libm::cos(w) * dd + 0.5) as i32).clamp(3, b - 4), ((z.by as f64 + libm::sin(w) * dd + 0.5) as i32).clamp(3, h - 4));
                     let a = super::super::hilfen::wegAbstand(welt, z, px, py);
                     if a >= 0 && a <= grenze && !amWeg(px as f64, py as f64) && weitesFeld(welt, z, px, py) { punkte.push((px, py)); break; }
                 }
@@ -524,7 +525,7 @@ fn streunerAufnehmen(welt: &mut dyn Welt, z: &mut Zustand, t: i32, pl: &Plaetze,
         if !welt.IsLive(u) || !kaempfer(welt, u) { continue; }
         alle += 1;
         if u == z.garDran || u == z.garRaus { continue; }   // gehoert gerade der Garage
-        if super::super::modus::vh(z).basenGetrennt && super::super::zweitbasis::amPosten(welt, z, u) { continue; }   // Wache der zweiten Basis
+        if super::super::zweitbasis::nichtStart(&*welt, z, u) { continue; }   // Wache der zweiten Basis
         if inGruppeG(welt, z.wache, u) || inGruppeG(welt, z.sammel, u) || inGruppeG(welt, z.angriff, u) || inGruppeG(welt, z.angriff2, u) || inGruppeG(welt, z.eingreif, u) { continue; }
         let mut aussen = false;
         for i in 0..6 { if aussen { break; } if z.aussenAn[i] != 0 && inGruppeG(welt, z.aussenGruppe[i], u) { aussen = true; } }
