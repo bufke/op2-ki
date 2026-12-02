@@ -136,11 +136,19 @@ pub fn wegSuchen(welt: &mut dyn Welt, z: &Zustand, von: &Rechteck, ziele: &[Rech
 // Kommandozentrale -- HasPower allein zeigt den Anschluss darum nicht.
 /// Kacheln im Netz einer eigenen Kommandozentrale (Index y*B+x, B = min(breite,256)).
 pub fn netzKacheln(welt: &mut dyn Welt, z: &Zustand) -> Vec<bool> {
+    netzBasen(welt, z).into_iter().map(|k| k >= 0).collect()
+}
+
+/// Netz je Basis (op2-ki#10): fuer jede Kachel die Basis (Index in z.basen), an deren Kommandozentrale sie ueber Roehren und
+/// Gebaeudeflaechen haengt, -1 = kein Netz. Die Kommandozentrale gehoert der naechsten Basis (zwecke::naechsteBasis); haengen
+/// zwei Kommandozentralen an einem Netz, bekommt jede Kachel die naechste ueber das Netz (Breitensuche von allen zugleich).
+/// Startbasis oben (aktiveBasis 0), wie bei der Arbeiter-Rangliste.
+pub fn netzBasen(welt: &mut dyn Welt, z: &Zustand) -> Vec<i8> {
     let B = if z.breite < 256 { z.breite } else { 256 };
     let H = if z.hoehe < 256 { z.hoehe } else { 256 };
     let n = (B * H).max(0) as usize;
     let mut gebaeude = vec![false; n];
-    let mut netz = vec![false; n];
+    let mut netz = vec![-1i8; n];
     let mut q: Vec<(i32, i32)> = Vec::new();
     for &typ in GEBAEUDE.iter() {
         for u in welt.PlayerBuildingEnum(z.spieler, typ) {
@@ -148,27 +156,39 @@ pub fn netzKacheln(welt: &mut dyn Welt, z: &Zustand) -> Vec<bool> {
             let lo = welt.Location(u);
             let (ex, ey) = (edX(welt, z, lo), edY(welt, z, lo));
             let r = rechteckUm(welt, typ, ex, ey);
+            let k = if typ == mapCommandCenter { super::super::zwecke::naechsteBasis(z, ex, ey) as i8 } else { -1 };
             for y in r.y0..r.y0 + r.h { for x in r.x0..r.x0 + r.w {
                 if x < 0 || y < 0 || x >= B || y >= H { continue; }
                 let i = (y * B + x) as usize;
                 gebaeude[i] = true;
-                if typ == mapCommandCenter && !netz[i] { netz[i] = true; q.push((x, y)); }
+                if typ == mapCommandCenter && netz[i] < 0 { netz[i] = k; q.push((x, y)); }
             } }
         }
     }
-    let mut k = 0;
-    while k < q.len() {
-        let (x, y) = q[k]; k += 1;
+    let mut j = 0;
+    while j < q.len() {
+        let (x, y) = q[j]; j += 1;
+        let k = netz[(y * B + x) as usize];
         for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let (nx, ny) = (x + dx, y + dy);
             if nx < 0 || ny < 0 || nx >= B || ny >= H { continue; }
             let i = (ny * B + nx) as usize;
-            if netz[i] { continue; }
+            if netz[i] >= 0 { continue; }
             if !gebaeude[i] { let c = zelle(welt, z, nx, ny); if !zelleRoehre(welt, c) { continue; } }
-            netz[i] = true; q.push((nx, ny));
+            netz[i] = k; q.push((nx, ny));
         }
     }
     netz
+}
+
+/// Basis, an deren Netz eine Gebaeudeflaeche haengt (netzBasen), None = kein Netz
+pub fn netzBasisVon(z: &Zustand, netz: &[i8], r: &Rechteck) -> Option<usize> {
+    let B = if z.breite < 256 { z.breite } else { 256 };
+    let H = if z.hoehe < 256 { z.hoehe } else { 256 };
+    for y in r.y0..r.y0 + r.h { for x in r.x0..r.x0 + r.w {
+        if x >= 0 && y >= 0 && x < B && y < H { let k = netz[(y * B + x) as usize]; if k >= 0 { return Some(k as usize); } }
+    } }
+    None
 }
 
 /// Roehrenkacheln von jeder Kachel bis ans Netz (0 = liegt am Netz an oder ist Roehre im Netz, -1 = nicht erreichbar).

@@ -183,7 +183,9 @@ pub fn freigeben(welt: &mut dyn Welt, z: &mut Zustand) {
 // seitlich vom Tor (die Ausfahrt bleibt frei). Breiter als zmMax: offenes Feld, keine Mauer.
 
 #[derive(Clone, Debug, Default)]
-pub struct Zugang { pub ort: (i32, i32), pub mauer: Vec<(i32, i32)>, pub tor: Vec<(i32, i32)>, pub tuerme: Vec<(i32, i32)>, pub breite: i32, pub mauerAuf: bool }
+pub struct Zugang { pub ort: (i32, i32), pub mauer: Vec<(i32, i32)>, pub tor: Vec<(i32, i32)>, pub tuerme: Vec<(i32, i32)>, pub breite: i32, pub mauerAuf: bool,
+    /// Raumhafen-Festung der Mission (festungEintragen): ihre Tuerme kommen vor allen Zugaengen (Befehl der Mission zuerst)
+    pub festung: bool }
 
 thread_local! {
     static ZUGAENGE: RefCell<[Vec<Zugang>; 8]> = RefCell::new(Default::default());
@@ -310,7 +312,7 @@ fn ringBebauen(welt: &mut dyn Welt, z: &mut Zustand, g: &super::gelaende::Gelaen
             melde(welt, z, "kampf", mapWall, c.0, c.1, &format!("Zugang {},{} {} Kacheln breit: Schildmauer {} Kacheln {} bei {},{}, {} Tuerme dahinter",
                   mitte.0, mitte.1, teil.len(), mauer.len(), if lx == 0 { "senkrecht" } else { "waagerecht" }, c.0, c.1, tuerme.len()));
             for &(x, y) in &mauer { GEPLANT.with(|gg| gg.borrow_mut()[sp(z)].push((x, y, t))); }
-            ZUGAENGE.with(|zz| zz.borrow_mut()[sp(z)].push(Zugang { ort: c, mauer, tor: Vec::new(), tuerme, breite: teil.len() as i32, mauerAuf: false }));
+            ZUGAENGE.with(|zz| zz.borrow_mut()[sp(z)].push(Zugang { ort: c, mauer, tor: Vec::new(), tuerme, breite: teil.len() as i32, mauerAuf: false, festung: false }));
             continue;
         }
         // entlang der laengeren Seite ordnen
@@ -357,7 +359,7 @@ fn ringBebauen(welt: &mut dyn Welt, z: &mut Zustand, g: &super::gelaende::Gelaen
             let (tx1, ty1) = (tt.iter().map(|k| k.0).max().unwrap(), tt.iter().map(|k| k.1).max().unwrap());
             TORE.with(|q| q.borrow_mut()[sp(z)].push((tx0, ty0, tx1 - tx0 + 1, ty1 - ty0 + 1)));
         }
-        ZUGAENGE.with(|zz| zz.borrow_mut()[sp(z)].push(Zugang { ort: tor[0], mauer, tor, tuerme, breite: teil.len() as i32, mauerAuf: false }));
+        ZUGAENGE.with(|zz| zz.borrow_mut()[sp(z)].push(Zugang { ort: tor[0], mauer, tor, tuerme, breite: teil.len() as i32, mauerAuf: false, festung: false }));
     }
 }
 
@@ -444,13 +446,41 @@ pub fn zugangSchritt(welt: &mut dyn Welt, z: &mut Zustand) {
     }
 }
 
-/// Turmplatz an einem Zugang, dessen Tuerme fehlen. -1 = keiner.
+/// Gefaehrdung je Zugang (op2-ki#11, Plan 01.12.: "Wo innerhalb der Basis der Turm hinkommt, entscheidet die
+/// Schwachstellen-Rechnung"): Naehe zum Feind / (1 + Abwehr dort). Abwehr = Kampfwert der eigenen Tuerme bis
+/// ZUGANG_ABWEHR_R Kacheln um den Zugang; Naehe = 1 / (1 + Abstand zur Feindbasis / 32), ohne bekannte Feindbasis 1. Der Wert
+/// ist fuer alle Zugaenge einer Basis derselbe und faellt heraus. Der naechste Turm geht an den gefaehrdetsten Zugang -- ein
+/// Zugang mit Turm ist weniger gefaehrdet als einer ohne, die Tuerme verteilen sich so auf die Zugaenge, statt einen nach
+/// dem anderen zu fuellen. Die Festung der Mission kommt immer zuerst. Ergebnis: Indizes in `alle`, gefaehrdetster zuerst
+/// (bei Gleichstand in der alten Reihenfolge).
+pub fn nachGefaehrdung(welt: &mut dyn Welt, z: &Zustand, alle: &[Zugang]) -> Vec<usize> {
+    let mut tuerme: Vec<(i32, i32, i32)> = Vec::new();
+    for g in welt.PlayerBuildingEnum(z.spieler, mapGuardPost) {
+        if !welt.IsLive(g) { continue; }
+        let lo = welt.Location(g); tuerme.push((edX(welt, z, lo), edY(welt, z, lo), kampfWert(welt, g)));
+    }
+    let gef: Vec<f64> = alle.iter().map(|a| {
+        if a.festung { return f64::INFINITY; }
+        let r2 = ZUGANG_ABWEHR_R * ZUGANG_ABWEHR_R;
+        let abwehr: f64 = tuerme.iter().filter(|&&(x, y, _)| (x - a.ort.0).pow(2) + (y - a.ort.1).pow(2) <= r2).map(|t| t.2 as f64).sum();
+        let naehe = if z.feindGeb != 0 { 1.0 / (1.0 + (((a.ort.0 - z.feindX).pow(2) + (a.ort.1 - z.feindY).pow(2)) as f64).sqrt() / 32.0) } else { 1.0 };
+        naehe / (1.0 + abwehr / WERT_WT as f64)
+    }).collect();
+    let mut i: Vec<usize> = (0..alle.len()).collect();
+    i.sort_by(|&a, &b| gef[b].partial_cmp(&gef[a]).unwrap_or(std::cmp::Ordering::Equal));
+    i
+}
+/// Umkreis (Kacheln) um einen Zugang, in dem eigene Tuerme als seine Abwehr zaehlen
+pub const ZUGANG_ABWEHR_R: i32 = 8;
+
+/// Turmplatz an einem Zugang, dessen Tuerme fehlen; der gefaehrdetste zuerst (nachGefaehrdung). -1 = keiner.
 pub fn zugangTurm(welt: &mut dyn Welt, z: &mut Zustand) -> i32 {
     if PAR(z.spieler).zugangMauer < 0.5 { return -1; }
     let alle: Vec<Zugang> = ZUGAENGE.with(|zz| zz.borrow()[sp(z)].clone());
     let mut hin = [Rechteck::default(); 160];
     let nh = hindernisse(welt, z, &mut hin, 160);
-    for a in &alle {
+    for i in nachGefaehrdung(welt, z, &alle) {
+        let a = &alle[i];
         for &(x, y) in &a.tuerme {
             if turmAuf(welt, z, x, y) { continue; }
             // Tuerme einer unabhaengigen zweiten Basis baut sie selbst (zugangTurmBei)
@@ -467,13 +497,14 @@ pub fn zugangTurm(welt: &mut dyn Welt, z: &mut Zustand) -> i32 {
 }
 
 /// Fehlender Turm eines Zugangs im Umkreis r um (cx, cy) -- fuer die unabhaengige zweite Basis, die ihre Zugangstuerme selbst
-/// baut. Ein Platz, der gerade nicht frei ist (Fahrzeug, Bau), wird uebersprungen.
+/// baut. Ein Platz, der gerade nicht frei ist (Fahrzeug, Bau), wird uebersprungen. Der gefaehrdetste Zugang zuerst
+/// (nachGefaehrdung, op2-ki#11).
 pub fn zugangTurmBei(welt: &mut dyn Welt, z: &mut Zustand, cx: i32, cy: i32, r: i32) -> Option<(i32, i32)> {
     if PAR(z.spieler).zugangMauer < 0.5 { return None; }
     let alle: Vec<Zugang> = ZUGAENGE.with(|zz| zz.borrow()[sp(z)].clone());
     let mut hin = [Rechteck::default(); 160];
     let nh = hindernisse(welt, z, &mut hin, 160);
-    for a in &alle { for &(x, y) in &a.tuerme {
+    for i in nachGefaehrdung(welt, z, &alle) { let a = &alle[i]; for &(x, y) in &a.tuerme {
         if (x - cx).pow(2) + (y - cy).pow(2) > r * r || turmAuf(welt, z, x, y) { continue; }
         let mut g: &'static str = "";
         let _ = &mut g; if !turmPlatzFrei(welt, z, x, y, &hin, nh) { continue; }
@@ -493,7 +524,7 @@ pub fn festungEintragen(welt: &mut dyn Welt, z: &mut Zustand, ort: (i32, i32), m
     melde(welt, z, "kampf", mapWall, ort.0, ort.1, &format!("Raumhafen-Festung bei {},{}: Mauer {} Kacheln an drei Seiten, {} Tuerme an den Ecken", ort.0, ort.1, mauer.len(), tuerme.len()));
     let breite = mauer.len() as i32;
     // vorn einreihen: die Festung bekommt ihre Tuerme vor den Zugaengen des Gebiets
-    ZUGAENGE.with(|zz| zz.borrow_mut()[sp(z)].insert(0, Zugang { ort, mauer, tor: Vec::new(), tuerme, breite, mauerAuf: false }));
+    ZUGAENGE.with(|zz| zz.borrow_mut()[sp(z)].insert(0, Zugang { ort, mauer, tor: Vec::new(), tuerme, breite, mauerAuf: false, festung: true }));
 }
 
 /// Fehlt noch ein Turm eines Zugangs oder der Festung (fuer den Anstoss im Missionsmodus)?

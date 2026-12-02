@@ -11,18 +11,78 @@ pub(super) fn vorhabenListe(sp: usize) -> (i32, Vec<Anspruch>) {
     (tick, liste)
 }
 
+/// Personal ueber alle Basen (op2-ki#10, Plan 01.12.): Prioritaet eines Gebaeudes = rang(typ) x Gewicht seiner Basis
+/// (zwecke::personalGewicht, Startbasis 1). Basis eines Gebaeudes = die Kommandozentrale, an deren Roehrennetz es haengt
+/// (netzBasen), sonst die naechste Basis am Ort (im Bau, Bausaetze, ausserhalb des Netzes). Mit nur einer Basis (alle
+/// Gewichte 1) bleibt jeder Rang, wie er ist.
+pub(super) struct BasisRang { netz: Option<Vec<i8>>, g: [f64; MAX_BASEN], gleich: bool }
+
+impl BasisRang {
+    /// `netz`: Netz je Basis (netzBasen), falls schon gerechnet; sonst rechnet `neu` es nur, wenn ein Gewicht nicht 1 ist
+    pub fn neu(welt: &mut dyn Welt, z: &Zustand, netz: Option<Vec<i8>>) -> BasisRang {
+        let s = PAR(z.spieler).personalSpanne;
+        let mut g = [1.0f64; MAX_BASEN];
+        for k in 0..anzahlBasen(z) { g[k] = super::super::zwecke::personalGewicht(z, k, s); }
+        let gleich = g.iter().all(|&x| x == 1.0);
+        let netz = if netz.is_none() && !gleich { Some(netzBasen(welt, z)) } else { netz };
+        BasisRang { netz, g, gleich }
+    }
+    /// Basis an der Editor-Kachel (x, y)
+    fn basisAn(z: &Zustand, x: i32, y: i32) -> usize { super::super::zwecke::naechsteBasis(z, x, y) }
+    /// Basis des Gebaeudes u: Netz seiner Flaeche, sonst die naechste am Ort
+    pub fn basis(&self, welt: &mut dyn Welt, z: &Zustand, u: Id) -> usize {
+        let typ = welt.GetType(u);
+        let lo = welt.Location(u);
+        let (ex, ey) = (edX(welt, z, lo), edY(welt, z, lo));
+        if let Some(n) = &self.netz {
+            let r = rechteckUm(welt, typ, ex, ey);
+            if let Some(k) = netzBasisVon(z, n, &r) { return k.min(MAX_BASEN - 1); }
+        }
+        Self::basisAn(z, ex, ey)
+    }
+    /// Gewicht der Basis k
+    pub fn gewicht(&self, k: usize) -> f64 { self.g[k.min(MAX_BASEN - 1)] }
+    fn mal(r: i32, g: f64) -> i32 { if g == 1.0 { r } else { (r as f64 * g).round() as i32 } }
+    /// Rang r (des Typs) fuer das Gebaeude u
+    pub fn rang(&self, welt: &mut dyn Welt, z: &Zustand, u: Id, r: i32) -> i32 {
+        if self.gleich { return r; }
+        let k = self.basis(welt, z, u);
+        Self::mal(r, self.gewicht(k))
+    }
+    /// Rang r fuer einen Bau an der Editor-Kachel (x, y) (Bausatz unterwegs, Platz)
+    pub fn rangAn(&self, z: &Zustand, x: i32, y: i32, r: i32) -> i32 {
+        if self.gleich { return r; }
+        Self::mal(r, self.gewicht(Self::basisAn(z, x, y)))
+    }
+    /// Liegt das fertige Gebaeude ausserhalb jedes Netzes (bekommt nie Personal)? Nur mit Netz.
+    pub fn ausserhalb(&self, welt: &mut dyn Welt, z: &Zustand, u: Id, typ: i32) -> bool {
+        match &self.netz {
+            Some(n) if hatStutzen(welt, typ) && typ != mapCommandCenter => {
+                let lo = welt.Location(u);
+                let (ex, ey) = (edX(welt, z, lo), edY(welt, z, lo));
+                let r = rechteckUm(welt, typ, ex, ey);
+                netzBasisVon(z, n, &r).is_none()
+            }
+            _ => false,
+        }
+    }
+}
+
 /// C++: void arbeitErheben(const Zustand& z, Lage& l)  (op2_ki.hpp:2266)
 pub fn arbeitErheben(welt: &mut dyn Welt, z: &Zustand, l: &mut Lage) {
+    let br = BasisRang::neu(welt, z, None);
     for &t in GEBAEUDE.iter() {
         let liste = welt.PlayerBuildingEnum(z.spieler, t);
-        let r = rang(welt, z, l, t);
+        let r0 = rang(welt, z, l, t);
         let arb = welt.GetWorkersRequired(t, z.spieler);
         let wiss = welt.GetScientistsRequired(t, z.spieler);
         if arb <= 0 && wiss <= 0 { continue; }
         for u in liste {
+            let r = br.rang(welt, z, u, r0);
             // Im Bau: braucht sein Personal, sobald es steht (Anspruch). Under construction: claims its staff.
             if welt.GetCurAction(u) == moObjWait {
                 let rn = rangNeu(welt, z, l, t, l.geb[t as usize] - 1);
+                let rn = br.rang(welt, z, u, rn);
                 anspruchDazu(welt, l, t, rn, arb, wiss, 0, 0, false);
                 continue;
             }
@@ -50,10 +110,13 @@ pub fn arbeitErheben(welt: &mut dyn Welt, z: &Zustand, l: &mut Lage) {
         if q.zustand != P_FAHRT && q.zustand != P_BAUT { continue; }
         let typ = q.typ as i32;
         let rn = rangNeu(welt, z, l, typ, l.geb[typ as usize]);
+        let rn = br.rangAn(z, q.x0 as i32, q.y0 as i32, rn);
         let a = welt.GetWorkersRequired(typ, z.spieler);
         let w = welt.GetScientistsRequired(typ, z.spieler);
         anspruchDazu(welt, l, typ, rn, a, w, 0, 0, false);
     }
+    // (Bausaetze zu Plaetzen anderer Basen mit eigener Bauliste meldeten hier probeweise auch ihr Personal an -- im Pruefstand
+    // weniger Erz, 858 -> 837 je 1000 Ticks, weil Wissenschaftler frueher gebunden waren; nicht uebernommen, op2-ki#10)
     // Vorhaben der letzten Bauwahl und Weck-Wunsch (Fahrzeugfabrik, Strukturfabrik). Plans and wake wishes.
     let sp = (z.spieler & 7) as usize;
     {
@@ -109,6 +172,8 @@ pub fn arbeitErheben(welt: &mut dyn Welt, z: &Zustand, l: &mut Lage) {
             l.erzSpart = l.erz < erz;
         }
     }
+    // Bauwuensche der Zweitbasen (Erz-Rangliste ueber alle Basen, op2-ki#9 Stufe 3)
+    super::super::anmeldung::erzWuenscheEintragen(welt, z, l);
     // vormerkungen liest nur l.geb (nicht die Ausgabefelder): Kopie der Lage als Eingabe
     let kopie = l.clone();
     let (mut ve, mut vs, mut vf) = (l.vorErz, l.vorSelten, l.vorFuer);
@@ -116,7 +181,17 @@ pub fn arbeitErheben(welt: &mut dyn Welt, z: &Zustand, l: &mut Lage) {
     l.vorErz = ve; l.vorSelten = vs; l.vorFuer = vf;
     // Missionsmodus: ein befohlener Aussenposten hat Vorrang -- seine Kosten sind vorgemerkt (Verteidigung unter Druck darf
     // trotzdem darauf zugreifen, bauwahl waehle)
-    if let Some(k) = super::super::zweitbasis::postenWartet(welt, z, l) { super::super::anmeldung::erzVormerken(l, k, "Aussenposten der Mission", false); }
+    // Nie mehr vormerken, als das Lager neben dem teuersten Kolonie-Bau fasst (op2-ki#24): 10 600 vorgemerkt bei erzMax 10 000
+    // hielten den Kindergarten dauerhaft fest (editor#7, cm03 im Original). Der Rest zaehlt nur fuer den Lager-Wunsch.
+    if let Some(k) = super::super::zweitbasis::postenWartet(welt, z, l) {
+        let mut v = k;
+        if l.erzMax > 0 {
+            let reserve = [mapNursery, mapUniversity, mapResidence, mapMedicalCenter, mapAgridome].iter().map(|&t| welt.GetOreCost(t, z.spieler)).max().unwrap_or(0);
+            v = k.min((l.erzMax - reserve - l.vorErz).max(0));
+            l.vorUeber += k - v;
+        }
+        super::super::anmeldung::erzVormerken(l, v, "Aussenposten der Mission", false);
+    }
     // Missionsmodus: offene Roehren vormerken -- die BuildingGroup baut eine Roehre nur mit Erz, und ohne Roehre bekam die
     // Fahrzeugfabrik kein Personal (keine Lastwagen, kein Erz: cm03 stand 200 000 Ticks still)
     if PAR(z.spieler).roehrenVorrang > 0.0 {
@@ -164,14 +239,15 @@ pub fn arbeit(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     let sp = z.spieler;
     parkListeBereinigen(welt, z);
     if kigaBremse(welt, z, l) { return; }
-    if haengendeWecken(welt, z, l, sp) { return; }
+    if haengendeWecken(welt, z, l, sp) { return; }   // Rang x Gewicht dort mit eigenem BasisRang (selten gebraucht)
     // Strommangel: ein wichtiges Gebaeude steht ohne Strom, ein unwichtigeres laeuft -> das unwichtigere abschalten.
     // Power shortage: idle a lesser consumer.
     // Neues Modell: Anschluss aus dem Roehrennetz; ein Gebaeude ausserhalb bekommt nie Personal (Arbeiter nur im Netz einer
     // Kommandozentrale), Stilllegen fuer es waere reiner Verlust. Lager, deren Stilllegen Erz vernichtet, sind keine Opfer.
-    let netz = Some(netzKacheln(welt, z));
-    if stromUmverteilen(welt, z, l, sp) { return; }
-    let Personal { fehlt, opfer, fehltWiss, rFehlt, rOpfer } = personalErheben(welt, z, l, sp, &netz);
+    let nb = netzBasen(welt, z);
+    let br = BasisRang::neu(welt, z, Some(nb));
+    if stromUmverteilen(welt, z, l, sp, &br) { return; }
+    let Personal { fehlt, opfer, fehltWiss, rFehlt, rOpfer } = personalErheben(welt, z, l, sp, &br);
     if wissFuerGebaeude(welt, z, sp, fehlt, fehltWiss) { return; }
     // Arbeiter-Wunsch (z.B. Fahrzeugfabrik fuer den Seltenerz-Miner) wie ein fehlendes Gebaeude behandeln
     let wunsch = super::super::anmeldung::arbeiterWunsch(welt, z).is_some_and(|(n, _)| l.arbFrei < n);
@@ -179,7 +255,7 @@ pub fn arbeit(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     if wissAlsArbeiter(welt, z, l, sp, fehlt) { return; }
     if fuerFehlendesStilllegen(welt, z, fehlt, opfer, rFehlt, rOpfer) { return; }
     if fehlt != 0 || wunsch || l.arbFrei <= 0 || z.anzahlGeparkt == 0 { return; }
-    geparktesWecken(welt, z, l, sp);
+    geparktesWecken(welt, z, l, sp, &br);
 }
 
 /// PAR kigaBremse (Missionsmodus; Nutzer 2026-11-22: "Bei Ueberschuss einfach Kindergarten abschalten"): leben mehr als 95 %
@@ -248,7 +324,11 @@ pub(super) fn haengendeWecken(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, sp
             let mut geparktHier = false;
             for i in 0..z.anzahlGeparkt as usize { if z.geparkt[i] == u { geparktHier = true; } }
             if geparktHier { continue; }
-            let rr = rang(welt, z, l, typ);
+            // Basis aufgegeben (op2-ki#12): stillgelegt lassen, bis dort wieder eine Kommandozentrale steht
+            if super::super::zweitbasis::aufgegebenStill(welt, z, u) { continue; }
+            let r0 = rang(welt, z, l, typ);
+            let br = BasisRang::neu(welt, z, None);
+            let rr = br.rang(welt, z, u, r0);
             if l.arbFrei - beansprucht(welt, l, M_ARB as i32, rr + 1, -1) < welt.GetWorkersRequired(typ, sp) { continue; } // DoUnIdle wirkt nur mit genug Arbeitern
             welt.DoUnIdle(u);
             let lo = welt.Location(u);
@@ -261,17 +341,18 @@ pub(super) fn haengendeWecken(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, sp
 }
 
 /// Strommangel: ein wichtiges Gebaeude steht ohne Strom, ein unwichtigeres laeuft -> das unwichtigere abschalten
-pub(super) fn stromUmverteilen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, sp: i32) -> bool {
+pub(super) fn stromUmverteilen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, sp: i32, br: &BasisRang) -> bool {
     if z.anzahlGeparkt < 16 {
         let (mut ohne, mut weg): (Id, Id) = (0, 0);
         let (mut rOhne, mut rWeg) = (-1, 1000);
         for &typ in GEBAEUDE.iter() {
             if welt.GetPowerRequired(typ, sp) <= 0 || typ == mapCommandCenter { continue; }
-            let r = rang(welt, z, l, typ);
+            let r0 = rang(welt, z, l, typ);
             for u in welt.PlayerBuildingEnum(sp, typ) {
                 if !welt.IsLive(u) || welt.GetCurAction(u) != moDone || welt.IsBusy(u) { continue; }
+                let r = br.rang(welt, z, u, r0);
                 if !welt.HasPower(u) { if r > rOhne { rOhne = r; ohne = u; } }
-                else if r < rWeg && typ != mapGuardPost && !(erzVerlustBeiStill(welt, z, l, u) > 0) && !super::super::zweitbasis::nichtStart(&*welt, z, u) { rWeg = r; weg = u; } // Tuerme halten die Kolonie, sie bleiben an
+                else if r < rWeg && typ != mapGuardPost && !(erzVerlustBeiStill(welt, z, l, u) > 0) { rWeg = r; weg = u; } // Tuerme halten die Kolonie, sie bleiben an
             }
         }
         if ohne != 0 && weg != 0 && rWeg + 5 < rOhne {
@@ -292,33 +373,22 @@ pub(super) fn stromUmverteilen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, s
 }
 
 /// Wichtigstes fertiges Gebaeude ohne Arbeiter (bzw. ohne Wissenschaftler) und unwichtigstes laufendes mit Arbeitern
-pub(super) fn personalErheben(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, sp: i32, netz: &Option<Vec<bool>>) -> Personal {
+pub(super) fn personalErheben(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, sp: i32, br: &BasisRang) -> Personal {
     let (mut fehlt, mut opfer, mut fehltWiss): (Id, Id, Id) = (0, 0, 0);
     let (mut rFehlt, mut rOpfer, mut rFehltWiss) = (-1, 1000, -1);
     for &typ in GEBAEUDE.iter() {
         let arbN = welt.GetWorkersRequired(typ, sp);
         let wissN = welt.GetScientistsRequired(typ, sp);
         if arbN <= 0 && wissN <= 0 { continue; }
-        let r = rang(welt, z, l, typ);
+        let r0 = rang(welt, z, l, typ);
         for u in welt.PlayerBuildingEnum(sp, typ) {
             if welt.GetCurAction(u) != moDone || welt.IsBusy(u) { continue; } // im Bau, stillgelegt oder arbeitet
-            let ausserhalb = match netz {
-                Some(n) if hatStutzen(welt, typ) && typ != mapCommandCenter => {
-                    let lo = welt.Location(u);
-                    let (ex, ey) = (edX(welt, z, lo), edY(welt, z, lo));
-                    let r = rechteckUm(welt, typ, ex, ey);
-                    !imNetz(z, n, &r)
-                }
-                _ => false,
-            };
-            // Missionsmodus: unbesetzte Gebaeude der zweiten Basis zuerst (+30), sie ist sonst nie dran (cm03 Original: ihre
-            // Fahrzeugfabrik, Strukturfabrik und Agrarkuppel standen ohne Personal, die Mine kam nie)
-            let r = if super::super::zweitbasis::nichtStart(&*welt, z, u) { r + 30 } else { r };
+            let ausserhalb = br.ausserhalb(welt, z, u, typ);
+            // Rang x Gewicht der Basis (op2-ki#10): ersetzt den Sonderweg der zweiten Basis (+30 und nie stilllegen, aus cm03)
+            let r = br.rang(welt, z, u, r0);
             if arbN > 0 && !welt.HasWorkers(u) { if r > rFehlt && !ausserhalb { rFehlt = r; fehlt = u; } }
             else if wissN > 0 && !welt.HasScientists(u) { if r > rFehltWiss && !ausserhalb { rFehltWiss = r; fehltWiss = u; } }
-            // Missionsmodus: die Gebaeude einer unabhaengigen zweiten Basis nicht stilllegen (cm03 Original: ihre Fahrzeugfabrik
-            // stand still, der Robo-Miner fuer ihre Mine kam nie)
-            else if arbN > 0 && r < rOpfer && typ != mapCommandCenter && !(erzVerlustBeiStill(welt, z, l, u) > 0) && !super::super::zweitbasis::nichtStart(&*welt, z, u) { rOpfer = r; opfer = u; }
+            else if arbN > 0 && r < rOpfer && typ != mapCommandCenter && !(erzVerlustBeiStill(welt, z, l, u) > 0) { rOpfer = r; opfer = u; }
         }
     }
     Personal { fehlt, opfer, fehltWiss, rFehlt, rOpfer }
@@ -426,13 +496,14 @@ pub(super) fn fuerFehlendesStilllegen(welt: &mut dyn Welt, z: &mut Zustand, fehl
 }
 
 /// Wichtigstes stillgelegtes, das mit den freien Arbeitern laufen kann, wieder einschalten
-pub(super) fn geparktesWecken(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, sp: i32) {
+pub(super) fn geparktesWecken(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, sp: i32, br: &BasisRang) {
     let (mut beste, mut rBeste) = (-1i32, -1);
     for i in 0..z.anzahlGeparkt as usize {
         if z.geparktGrund[i] != 0 { continue; } // Leerlauf: weckt der zustaendige Bereich
         let u: Id = z.geparkt[i];
         let ut = welt.GetType(u);
-        let r = rang(welt, z, l, ut);
+        let r0 = rang(welt, z, l, ut);
+        let r = br.rang(welt, z, u, r0);
         if welt.GetPowerRequired(ut, sp) > l.stromFrei { continue; } // erst, wenn Strom da ist
         let frei = l.arbFrei - beansprucht(welt, l, M_ARB as i32, r + 1, -1);
         if welt.GetWorkersRequired(ut, sp) <= frei && r > rBeste { rBeste = r; beste = i as i32; }
@@ -512,6 +583,8 @@ pub fn leerlauf(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
                 if offen || kits { continue; }
             }
             if super::super::zweitbasis::nichtStart(&*welt, z, u) { continue; }   // Strukturfabrik der zweiten Basis
+            // ein befohlener Posten wartet auf Bausaetze aus ihr (op2-ki#26)
+            if typ == mapStructureFactory && super::super::zweitbasis::brauchtBausatz(z) { continue; }
             if typ == mapSpaceport && z.ziel == 1 && z.zielErreicht == 0 && hatTech(welt, z, TECH_RAUMFAHRT) { continue; } // gleich gebraucht
             if typ == mapSpaceport && !welt.IsEden(z.spieler) && hatTech(welt, z, 12201) { continue; } // baut EMP-Raketen
             if (typ == mapBasicLab || typ == mapStandardLab || typ == mapAdvancedLab) && welt.GetLabCurrentTopic(u) > 0 { continue; }

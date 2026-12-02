@@ -130,11 +130,14 @@ pub fn setzeAussenposten(welt: &mut dyn Welt, z: &mut Zustand, x: i32, y: i32, g
 }
 
 /// Befohlene Basis (Befehl basis=, op2-ki#7 Stufe 4) bzw. Aussenposten: Auftrag N anlegen (N = Zahl der bisherigen Auftraege
-/// + 1, Rueckgabe). Groesse 4 = unabhaengige Basis; der Zweck (None = die KI entscheidet) wird ihr erster Zweck.
+/// + 1, Rueckgabe). Jede befohlene Basis ist eine volle Basis (intern Groesse 4), was sie baut, waehlt sie aus ihrer Lage
+/// (op2-ki#21, basiswahl.rs); eine Groesse 1-3 alter Missionen (aussenposten=x,y,groesse) wird gelesen und ignoriert.
+/// Der Zweck (None = die KI entscheidet) wird ihr erster Zweck.
 pub fn setzePosten(welt: &mut dyn Welt, z: &mut Zustand, x: i32, y: i32, groesse: i32, baken: &[(i32, i32)], zweck: Option<usize>) -> i32 {
     let n = AUFTRAEGE.with(|a| { let mut a = a.borrow_mut(); a[sp(z)].0 += 1; a[sp(z)].0 });
-    POSTEN.with(|p| p.borrow_mut()[sp(z)].push(Posten { x, y, groesse: groesse.clamp(1, 4), baken: baken.to_vec(), zweck, auftrag: n }));
-    melde(welt, z, "modus", mapCommandCenter, x, y, &format!("Mission: Aussenposten bei {},{} befohlen (Groesse {}, {} Baken vorgegeben)", x, y, groesse.clamp(1, 4), baken.len()));
+    POSTEN.with(|p| p.borrow_mut()[sp(z)].push(Posten { x, y, groesse: 4, baken: baken.to_vec(), zweck, auftrag: n }));
+    let alt = if (1..4).contains(&groesse) { format!(", Groesse {} ignoriert", groesse) } else { String::new() };
+    melde(welt, z, "modus", mapCommandCenter, x, y, &format!("Mission: Aussenposten bei {},{} befohlen ({} Baken vorgegeben{})", x, y, baken.len(), alt));
     n
 }
 

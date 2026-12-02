@@ -27,13 +27,43 @@ pub(super) fn routenSelten(welt: &mut dyn Welt, z: &mut Zustand, p: i32) {
     let alle = welt.PlayerBuildingEnum(p, mapRareOreSmelter);
     let schmelze: Id = alle.first().copied().unwrap_or(0);
     if schmelze == 0 { return; }
-    for mine in welt.PlayerBuildingEnum(p, mapRareOreMine) {
+    let minen = seltenMinenDerBasis(welt, p);
+    // Mine, die jetzt einer anderen Basis gehoert (deren Seltenerz-Schmelze liegt naeher): Route freigeben, die Lastwagen
+    // werden frei (nur mit mehreren Basen; eine tote Mine behaelt ihren Platz wie bisher)
+    for i in 0..2 {
+        let m = z.seltenMineId[i];
+        if m == 0 || !welt.IsLive(m) || welt.GetType(m) != mapRareOreMine || minen.contains(&m) { continue; }
+        for v in welt.GroupEnumerator(z.seltenGruppe[i]) { welt.RemoveUnit(z.seltenGruppe[i], v); }
+        z.seltenMineId[i] = 0; z.seltenSchmelzeId[i] = 0;
+        let ml = welt.Location(m);
+        let (mx, my) = exy(welt, z, ml);
+        melde(welt, z, "mine", mapRareOreMine, mx, my, "Seltenerz-Mine gehoert jetzt der Basis mit der naeheren Seltenerz-Schmelze");
+    }
+    for mine in minen {
         let ziel = if mission {
             let ml = welt.Location(mine);
             alle.iter().copied().min_by_key(|&s| { let sl = welt.Location(s); abstand2(welt, ml.x, ml.y, sl.x, sl.y) }).unwrap_or(schmelze)
         } else { schmelze };
         if !seltenRoute(welt, z, p, mine, ziel) { break; }
     }
+}
+
+/// Seltenerz-Minen, die die gerade bearbeitete Basis fuehrt (op2-ki#29): jede Mine des Spielers gehoert der Basis mit der
+/// naechsten Seltenerz-Schmelze -- nicht der, in deren Gebiet sie steht. Sonst sah die Startbasis eine Mine im Gebiet einer
+/// belieferten Basis nicht (Sicht je Basis), diese ohne Seltenerz-Schmelze schloss sie nie an, und die Startbasis legte an
+/// derselben Bake immer neue Minen an (gross_5 Seed 6). Ohne Seltenerz-Schmelze beim Spieler: die Minen, die die Basis sieht.
+/// Mit nur einer Basis sind das genau ihre Minen in derselben Reihenfolge.
+pub fn seltenMinenDerBasis(welt: &mut dyn Welt, p: i32) -> Vec<Id> {
+    let sicht = welt.PlayerBuildingEnum(p, mapRareOreMine);
+    let (alleM, alleS) = super::super::basiswelt::ohneSicht(|| (welt.PlayerBuildingEnum(p, mapRareOreMine), welt.PlayerBuildingEnum(p, mapRareOreSmelter)));
+    if alleS.is_empty() { return sicht; }
+    let eigene = welt.PlayerBuildingEnum(p, mapRareOreSmelter);
+    let ort: Vec<(Id, Loc)> = alleS.iter().map(|&s| (s, welt.Location(s))).collect();
+    alleM.into_iter().filter(|&m| {
+        let ml = welt.Location(m);
+        let naechste = ort.iter().min_by_key(|(_, sl)| abstand2(welt, ml.x, ml.y, sl.x, sl.y)).map(|&(s, _)| s);
+        naechste.map_or(false, |s| eigene.contains(&s))
+    }).collect()
 }
 
 /// Seltenerz-Bake waehlen, vermessen lassen, Robo-Miner reservieren und einsetzen

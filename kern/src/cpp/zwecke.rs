@@ -64,6 +64,30 @@ pub fn basisAnteil(z: &Zustand, k: usize) -> f64 {
     if g > 0.0 { basisWert(z, k) / g } else { 1.0 / n as f64 }
 }
 
+/// Gewicht der Basis k fuers Personal (op2-ki#10, Plan 01.12.): ihr Wert gegen den Wert der Startbasis, begrenzt auf
+/// 1 +- `spanne` (Startbasis = Massstab, Gewicht 1: Bauwahl, Lage und Ausbildung rechnen weiter mit den Raengen der Startbasis,
+/// die Reihenfolge der Gebaeude aller Basen ist dieselbe wie mit Gewichten um den Mittelwert). Nur eine Basis: 1. Ein
+/// Basis ohne gemessenen Wert (neu, Schmelze laeuft noch nicht): 1. Ein Missionsbefehl (befohlene Basis) gilt mindestens so viel wie die Startbasis (Mindestgewicht 1) -- editor#7: sonst legte
+/// die Rangliste die Strukturfabrik der befohlenen Basis immer wieder still.
+pub fn personalGewicht(z: &Zustand, k: usize, spanne: f64) -> f64 {
+    let n = anzahlBasen(z);
+    if k == 0 || n <= 1 || k >= n || spanne <= 0.0 { return 1.0; }
+    let (w0, wk) = (basisWert(z, 0), basisWert(z, k));
+    // noch ohne gemessenen Wert (in Gruendung, oder Schmelze/Mine laufen noch nicht -- der Erz-Zweck kommt erst aus laufenden
+    // Routen): neutral 1. Sonst legte die Rangliste die Schmelze einer neuen Basis still, und sie bekam nie einen Wert.
+    let mut g = if z.basen[k].gruendung != 1 || wk <= 0.0 { 1.0 }
+        else if w0 > 0.0 { (wk / w0).clamp(1.0 - spanne, 1.0 + spanne) } else { 1.0 + spanne };
+    if befohlen(z, k) { g = g.max(1.0); }
+    g
+}
+
+/// Ist die Basis k ein befohlener Aussenposten der Mission (Auftrag N, modus::setzePosten)?
+fn befohlen(z: &Zustand, k: usize) -> bool {
+    let b = &z.basen[k];
+    b.art == BASIS_POSTEN && b.zweit > 0 && (b.zweit as usize) <= super::zweitbasis::MAX_ZB
+        && super::zweitbasis::zb(z.spieler, b.zweit as usize - 1).auftrag > 0
+}
+
 /// Anteile der Zwecke am Wert der Basis k (0..1)
 pub fn zweckAnteile(z: &Zustand, k: usize) -> [f64; 4] {
     let w = basisWert(z, k);
@@ -81,11 +105,13 @@ pub fn zweckVorgeben(z: &mut Zustand, k: usize, zweck: Option<usize>) {
 fn mitte(z: &Zustand, k: usize) -> (i32, i32) { if k == 0 { (z.bx, z.by) } else { (z.basen[k].bx, z.basen[k].by) } }
 
 /// Naechste Basis zu (x, y): Gebaeude gehoeren der naechsten Basis in ihrem Gebiet, sonst der Startbasis
-fn naechsteBasis(z: &Zustand, x: i32, y: i32) -> usize {
+pub fn naechsteBasis(z: &Zustand, x: i32, y: i32) -> usize {
     let (mut best, mut bd) = (0usize, i32::MAX);
     for k in 0..anzahlBasen(z) {
         let (mx, my) = mitte(z, k);
         let d = (x - mx).pow(2) + (y - my).pow(2);
+        // ein ruhender Eintrag der automatischen Zweitbasis (aufgegeben, op2-ki#12, oder Gruendung abgebrochen) besitzt nichts
+        if k > 0 && z.basen[k].art == BASIS_ZWEIT && z.basen[k].gruendung == 0 { continue; }
         if d < bd && (k == 0 || d <= super::zweitbasis::GEBIET_UMKREIS.pow(2)) { best = k; bd = d; }
     }
     best
@@ -235,6 +261,8 @@ pub fn zweckeRechnen(welt: &mut dyn Welt, z: &mut Zustand) {
     let gemessen: Vec<f64> = (0..n).map(|k| z.basen[k].zweck[ZWECK_ERZ] + z.basen[k].zweck[ZWECK_PLATZ]).collect();
     let mitten: Vec<(i32, i32)> = (0..n).map(|k| mitte(z, k)).collect();
     let bed: Vec<(f64, Option<(i32, i32)>)> = mitten.iter().map(|&(x, y)| bedrohung(&fb, &eigen, x, y)).collect();
+    // Gefaehrdung der Startbasis gleitend fuer den Gruendungsplaner (Anlaesse Ausweichen/Front, op2-ki#23; nur gemerkt)
+    super::gruendung::belagerungMessen(p, t, bed[0].0);
     for k in 0..n {
         // Front: was die Basis schuetzt (sich selbst + Basen, vor denen sie zum Feind hin liegt) x Bedrohung, hoechstens der
         // geschuetzte Wert
@@ -301,6 +329,31 @@ mod tests {
         assert!(b2 < b, "eigene Kraft senkt die Bedrohung");
         let leer = Feindbild { armee: vec![], basen: vec![] };
         assert_eq!(bedrohung(&leer, &[], 0, 0), (0.0, None));
+    }
+    #[test]
+    fn personal_gewicht_der_basen() {
+        // op2-ki#10: Startbasis = 1, andere nach Wert gegen die Startbasis, begrenzt auf 1 +- Spanne; nur eine Basis: 1
+        let mut z = Zustand::null();
+        z.anzahlBasen = 1;
+        assert_eq!(personalGewicht(&z, 0, 0.3), 1.0);
+        z.anzahlBasen = 3;
+        z.basen[0].zweck = [1000.0, 1000.0, 0.0, 0.0];
+        z.basen[1].zweck = [3000.0, 0.0, 0.0, 0.0];
+        z.basen[2].zweck = [100.0, 0.0, 0.0, 0.0];
+        z.basen[1].gruendung = 1; z.basen[2].gruendung = 1;
+        assert_eq!(personalGewicht(&z, 0, 0.3), 1.0);
+        assert!((personalGewicht(&z, 1, 0.3) - 1.3).abs() < 1e-9);
+        assert!((personalGewicht(&z, 2, 0.3) - 0.7).abs() < 1e-9);
+        z.basen[2].zweck = [1800.0, 0.0, 0.0, 0.0];
+        assert!((personalGewicht(&z, 2, 0.3) - 0.9).abs() < 1e-9);
+        // noch ohne Wert oder in Gruendung: neutral
+        z.basen[2].zweck = [0.0; 4];
+        assert_eq!(personalGewicht(&z, 2, 0.3), 1.0);
+        z.basen[1].gruendung = 0;
+        assert_eq!(personalGewicht(&z, 1, 0.3), 1.0);
+        z.basen[1].gruendung = 1;
+        // Spanne 0: alle gleich
+        assert_eq!(personalGewicht(&z, 1, 0.0), 1.0);
     }
     #[test]
     fn anteile_und_vorgabe() {

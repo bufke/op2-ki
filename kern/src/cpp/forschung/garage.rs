@@ -187,18 +187,17 @@ pub fn reparatur(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
 }
 
 /// Beschaedigte fertige Gebaeude ausserhalb von Gefechten (Tokamak erst ab 5 %)
-/// Startbasis mit automatischen Zweitbasen (BASIS_ZWEIT, PAR zbInstanz): sie repariert deren Gebaeude mit, denn ConVecs und
-/// Spinnen bleiben bei ihr (die Zweitbasis hat keine Reparatureinheiten, Bereich Reparatur dort aus). Aussenposten (Groesse 4)
-/// reparieren selbst mit ihrer Spinne.
+/// Startbasis mit belieferten Basen (op2-ki#21, vorher je Art: automatische Zweitbasen): sie repariert deren Gebaeude mit, denn
+/// ConVecs und Spinnen bleiben bei ihr (Bereich Reparatur dort aus). Selbststaendige Basen reparieren selbst.
 pub(super) fn gebaeudeSchaeden(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, beste: &mut [RepZiel; 6], nb: &mut usize) {
-    let zweit = basisNr(z) == 0 && (1..anzahlBasen(z)).any(|j| z.basen[j].art == BASIS_ZWEIT && z.basen[j].gruendung == 1);
+    let zweit = basisNr(z) == 0 && (1..anzahlBasen(z)).any(|j| z.basen[j].gruendung == 1);
     let zuordnung = if zweit { Some(super::super::zweitbasis::Zuordnung::von(z)) } else { None };
     for &ty in GEBAEUDE.iter() {
         let liste = match zuordnung {
             None => welt.PlayerBuildingEnum(z.spieler, ty),
             Some(a) => super::super::basiswelt::ohneSicht(|| welt.PlayerBuildingEnum(z.spieler, ty)).into_iter().filter(|&b| {
                 let k = a.basisVon(&*welt, b);
-                k == 0 || z.basen[k.min(MAX_BASEN - 1)].art == BASIS_ZWEIT
+                k == 0 || beliefert(z, k)
             }).collect(),
         };
         for b in liste {

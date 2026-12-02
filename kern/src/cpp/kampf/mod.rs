@@ -103,6 +103,7 @@ pub fn kampfBeginn(welt: &mut dyn Welt, z: &mut Zustand) -> Option<i32> {
         z.wacheAn = 0; z.sammelAn = 0; z.angriffAn = 0; z.fabrikAn = 0; z.kampfModus = 0; z.wacheAnzahl = 0;
         z.angriff2An = 0; z.reserveAn = 0; z.reserveZiel = 0; z.reserveOrt = -2; z.reserveSeit = 0;
         for i in 0..6 { z.aussenAn[i] = 0; }
+        fuehrung::basisWachenVergessen(z.spieler);
         melde(welt, z, "diagnose", mapLynx, z.bx, z.by, "Kampffuehrung war abgestuerzt -- alle Kampfgruppen werden neu angelegt");
     }
     // KampfLaeuft (RAII): 1 beim Eintritt, 0 auf jedem Rueckweg (kampfEnde)
@@ -111,7 +112,7 @@ pub fn kampfBeginn(welt: &mut dyn Welt, z: &mut Zustand) -> Option<i32> {
 }
 pub fn kampfEnde(z: &mut Zustand) { z.kampfLaeuft = 0; }
 
-pub use fuehrung::{truppenfuehrung, kampfplanung, Truppenlage, Plaetze, Soll, Bestand};
+pub use fuehrung::{truppenfuehrung, kampfplanung, Truppenlage, Plaetze, Soll, Bestand, basisWacheGruppen};
 
 /// Standardablauf: Truppenfuehrung, dann Kampfplanung (die Rolle ruft beides einzeln, rollen.rs)
 pub fn kampfFuehrung(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {

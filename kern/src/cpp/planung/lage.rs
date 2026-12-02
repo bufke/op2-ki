@@ -33,6 +33,7 @@ pub fn tuermeBei(welt: &mut dyn Welt, z: &Zustand, x: i32, y: i32, r: i32) -> i3
 pub fn mobilSoll(welt: &mut dyn Welt, z: &Zustand, mitAngriff: bool) -> i32 {
     let mut n = 0;
     for i in 0..6 { n += aussenFahrzeuge(welt, z, i) * WERT_LYNX; }
+    n += basisWachen(welt, z).iter().sum::<i32>() * WERT_LYNX;   // Wachen je Basis (op2-ki#11)
     // Ziel "Gegner vernichten": die Angriffstruppe IST das Ziel -- auch ohne Erz-Ueberschuss
     let par_ = PAR(z.spieler);
     if mitAngriff && z.feindGeb != 0 && ((z.feindFabriken != 0 && z.erzUeberschuss != 0) || (z.ziel == 3 && z.zielErreicht == 0)) {

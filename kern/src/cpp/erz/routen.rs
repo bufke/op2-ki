@@ -497,5 +497,6 @@ pub fn seltenAktiv(welt: &mut dyn Welt, z: &Zustand) -> bool {
     if !hatTech(welt, z, TECH_SELTENERZ) { return false; }
     if z.ziel == 1 && z.zielErreicht == 0 { return true; }
     if empMoeglich(welt, z) && empLohnt(welt, z, None) { return true; }   // EMP-Rakete kostet 1500 Seltenerz
+    if super::super::zweitbasis::seltenFuerBefehl(welt, z) > 0 { return true; }   // Befehl/Zweitbasis wartet darauf (op2-ki#27)
     seltenGewollt(welt, z)
 }

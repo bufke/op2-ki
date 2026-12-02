@@ -43,18 +43,14 @@ impl Stufen {
     pub const AUS: Stufen = Stufen { bau: Stufe::Aus, fahrzeuge: Stufe::Aus, reparatur: Stufe::Aus, erz: Stufe::Aus, verteidigung: Stufe::Aus, kolonie: Stufe::Aus, roehren: Stufe::Aus, sonderbauten: Stufe::Aus };
 }
 
-/// Bereichsstufen je Art. Aussenposten: Fahrzeuge baut er ueber seine Bauliste (Robo-Miner, Lastwagen, Wache), Mauern an
-/// seinen Zugaengen plant noch die Startbasis (mauer.rs, ein Gebiet je Basismitte), keinen Bebauungsplan, keine Sonderbauten.
-pub fn stufen(art: i32) -> Stufen {
-    match art {
-        BASIS_POSTEN => Stufen { bau: Stufe::Halten, fahrzeuge: Stufe::Aus, reparatur: Stufe::Voll, erz: Stufe::Halten, verteidigung: Stufe::Aus,
-            kolonie: Stufe::Aus, roehren: Stufe::Halten, sonderbauten: Stufe::Aus },
-        // Zweitbasis: Fahrzeuge baut die Startbasis (ihre Fahrzeugfabrik bleibt in deren Lage und Fabrikgruppe); Reparatur aus:
-        // ConVecs und Spinnen bleiben daheim, die Startbasis repariert ihre Gebaeude mit (garage::gebaeudeSchaeden)
-        BASIS_ZWEIT => Stufen { bau: Stufe::Halten, fahrzeuge: Stufe::Aus, reparatur: Stufe::Aus, erz: Stufe::Halten, verteidigung: Stufe::Aus,
-            kolonie: Stufe::Aus, roehren: Stufe::Halten, sonderbauten: Stufe::Aus },
-        _ => Stufen::VOLL,
-    }
+/// Bereichsstufen einer Basis ausser der Startbasis aus ihrer Lage (op2-ki#21; vorher je Art): was sie baut, waehlt ihre
+/// Bauwahl (Bau Halten: Gruppe und Plaetze nachfuehren, Neues aus zweitbasis::basisWahl), Erz nur ihre Routen, Roehren nur
+/// Anschluesse; ihre Fahrzeuge bestellt sie selbst (Fabrik-Pool), Mauern an ihren Zugaengen plant die Startbasis (mauer.rs),
+/// keinen Bebauungsplan, keine Sonderbauten. Reparatur nur selbststaendig (eigene Gruppe mit eigenen ConVecs, Spinne);
+/// beliefert repariert die Startbasis ihre Gebaeude mit (garage::gebaeudeSchaeden).
+pub fn stufen(beliefert: bool) -> Stufen {
+    Stufen { bau: Stufe::Halten, fahrzeuge: Stufe::Aus, reparatur: if beliefert { Stufe::Aus } else { Stufe::Voll }, erz: Stufe::Halten,
+        verteidigung: Stufe::Aus, kolonie: Stufe::Aus, roehren: Stufe::Halten, sonderbauten: Stufe::Aus }
 }
 
 /// Alles, was einer Basis gehoert
@@ -74,6 +70,10 @@ pub struct Basis {
     pub zweckVorgabe: i32,
     /// Anlass der Gruendung durch den Gruendungsplaner (op2-ki#7, gruendung.rs): ihr erster Zweck (ZWECK_* + 1, 0 = keiner)
     pub anlass: i32,
+    /// Auftrag der Startbasis fuer einen spielerweiten Bau (Modus A, op2-ki#21 basiswahl.rs): Typ (0 = keiner) und Tick. Die
+    /// Startbasis waehlt ihn mit der spielerweiten Lage; gebaut wird an der Basis mit dem hoechsten Zweck Platz. Nicht getauscht.
+    pub auftragTyp: i32,
+    pub auftragSeit: i32,
     /// Gruendung: 0 = noch in Gruendung (ihre Bereiche laufen nicht, die Gruendung fuehrt zweitbasis.rs), 1 = selbststaendig;
     /// `zweit` = Platz der Zweitbasis + 1, die sie gegruendet hat (0 = keine)
     pub gruendung: i32,
@@ -223,16 +223,27 @@ impl Zustand {
 /// Nummer der gerade bearbeiteten Basis (Index fuer Speicher je Basis, z. B. Bebauungsplan, Wegefeld, Bezirke)
 pub fn basisNr(z: &Zustand) -> usize { (z.aktiveBasis.max(0) as usize).min(MAX_BASEN - 1) }
 
+/// Mitte der Basis k, gleich ob sie gerade im Zustand steht oder nicht (Basis 0 liegt waehrend des Durchgangs einer anderen
+/// in z.basen[aktive])
+pub fn basisMitte(z: &Zustand, k: usize) -> (i32, i32) {
+    let a = basisNr(z);
+    if k == a { (z.bx, z.by) } else if k == 0 { (z.basen[a].bx, z.basen[a].by) } else { let b = &z.basen[k.min(MAX_BASEN - 1)]; (b.bx, b.by) }
+}
+
 /// Anzahl der Basen (mindestens die Startbasis)
 pub fn anzahlBasen(z: &Zustand) -> usize { (z.anzahlBasen.max(1) as usize).min(MAX_BASEN) }
 
-/// Bereichsstufen der gerade bearbeiteten Basis: Startbasis voll, eine Basis in Gruendung aus, sonst nach ihrer Art
+/// Bereichsstufen der gerade bearbeiteten Basis: Startbasis voll, eine Basis in Gruendung aus, sonst aus ihrer Lage (beliefert
+/// oder selbststaendig, `stufen`)
 pub fn stufenAktiv(z: &Zustand) -> Stufen {
     let k = basisNr(z);
     if k == 0 { return Stufen::VOLL; }
     let b = &z.basen[k];
-    if b.gruendung == 0 { Stufen::AUS } else { stufen(b.art) }
+    if b.gruendung == 0 { Stufen::AUS } else { stufen(geteiltArt(z, k)) }
 }
+
+/// Wird Basis k (nicht die Startbasis) beliefert, baut sie also mit der Gruppe der Startbasis? (op2-ki#9)
+pub fn beliefert(z: &Zustand, k: usize) -> bool { k != 0 && k < anzahlBasen(z) && geteiltArt(z, k) }
 
 /// Neue Basis anlegen (Art, Mitte, Platz der Zweitbasis + 1). Nur ausserhalb der Basis-Schleife (Startbasis im Zustand).
 /// None = Liste voll.
@@ -273,7 +284,15 @@ fn basisFelder(z: &mut Zustand, j: usize) -> Option<&mut Basis> {
 /// Sobald sie eine eigene Strukturfabrik hat, baut sie mit ihrer eigenen Gruppe (zweitbasis::zweitGruppe, op2-ki#15 Teil 3).
 pub fn geteilt(z: &Zustand) -> bool {
     let k = basisNr(z);
-    k != 0 && z.basen[k].art == BASIS_ZWEIT && !super::super::zweitbasis::eigeneGruppe(z.spieler, z.basen[k].zweit)
+    k != 0 && geteiltArt(z, k)
+}
+
+/// Baut Basis k (nicht die Startbasis) mit der Gruppe der Startbasis? Zweitbasis ohne eigene Gruppe, Aussenposten der Mission
+/// beliefert (op2-ki#9 Stufe 4: Groesse 4 ohne eigene Strukturfabrik)
+fn geteiltArt(z: &Zustand, k: usize) -> bool {
+    let b = &z.basen[k.min(MAX_BASEN - 1)];
+    (b.art == BASIS_ZWEIT && !super::super::zweitbasis::eigeneGruppe(z.spieler, b.zweit))
+        || (b.art == BASIS_POSTEN && super::super::zweitbasis::postenGeteilt(z.spieler, b.zweit))
 }
 
 /// Ist die gerade bearbeitete Basis eine automatische Zweitbasis (BASIS_ZWEIT, mit geteilter oder eigener Gruppe)? Sie baut
@@ -287,7 +306,7 @@ pub fn istZweit(z: &Zustand) -> bool {
 /// mit geteilter Gruppe)
 fn mitbauer(z: &Zustand) -> Vec<usize> {
     if basisNr(z) != 0 || z.bauAn == 0 { return Vec::new(); }
-    (1..anzahlBasen(z)).filter(|&j| z.basen[j].art == BASIS_ZWEIT && z.basen[j].bauAn != 0 && z.basen[j].bau == z.bau).collect()
+    (1..anzahlBasen(z)).filter(|&j| (z.basen[j].art == BASIS_ZWEIT || z.basen[j].art == BASIS_POSTEN) && z.basen[j].bauAn != 0 && z.basen[j].bau == z.bau).collect()
 }
 
 /// Offene Plaetze (aufgezeichnet, noch nicht stehend) der Mitbauer in der geteilten Gruppe: alle (typ < 0) oder einer Sorte.
@@ -393,6 +412,19 @@ mod tests {
         assert_eq!((z.basen[k].plaetze[0].zustand, z.basen[k].plaetze[1].zustand, z.basen[k].plaetze[2].zustand, z.basen[k].bauAn), (P_GESPERRT, P_STEHT, P_FREI, 0));
         assert_eq!(geteiltOffen(&z, -1), 0);
         assert_eq!(z.plaetze[0].zustand, P_FAHRT, "die eigenen Plaetze gibt bauGruppe selbst frei");
+    }
+    #[test]
+    fn stufen_aus_der_lage() {
+        // op2-ki#21: nicht mehr je Art -- beliefert ohne Reparatur (die Startbasis repariert mit), selbststaendig mit
+        let b = stufen(true); let s = stufen(false);
+        assert_eq!((b.bau, b.reparatur, b.erz, b.kolonie), (Stufe::Halten, Stufe::Aus, Stufe::Halten, Stufe::Aus));
+        assert_eq!((s.bau, s.reparatur, s.erz, s.kolonie), (Stufe::Halten, Stufe::Voll, Stufe::Halten, Stufe::Aus));
+        let mut z = Zustand::null();
+        let k = neueBasis(&mut z, BASIS_ZWEIT, 50, 50, 1).unwrap();
+        // in Gruendung: alles aus; die Startbasis: alles voll
+        fuerJedeBasis(&mut z, |z, j| { let st = stufenAktiv(z); if j == 0 { assert_eq!(st.kolonie, Stufe::Voll); } else { assert_eq!(st.bau, Stufe::Aus); } });
+        z.basen[k].gruendung = 1;
+        fuerJedeBasis(&mut z, |z, j| if j == k { assert_eq!(stufenAktiv(z).bau, Stufe::Halten); });
     }
     #[test]
     fn eine_basis_aendert_nichts() {

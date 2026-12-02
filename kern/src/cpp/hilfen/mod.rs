@@ -269,7 +269,7 @@ pub fn erhebe(welt: &mut dyn Welt, z: &Zustand, l: &mut Lage) {
     l.arbFrei = welt.GetNumAvailableWorkers(p);
     l.wissFrei = welt.GetNumAvailableScientists(p);
     l.arbStilllegbar = [0; 11];
-    l.vorErz = 0; l.vorSelten = 0; l.vorFuer = "-";
+    l.vorErz = 0; l.vorSelten = 0; l.vorFuer = "-"; l.vorUeber = 0;
     l.arbFehlt = 0; l.wissFehlt = 0;
     l.unbesetzt = [0; 128];
     l.medKap = welt.GetTotalMedCenterCapacity(p);
@@ -310,7 +310,57 @@ pub fn lageJeBasis(welt: &mut dyn Welt, z: &Zustand, l: &Lage) -> Option<Lage> {
             if welt.GetCurAction(u) == moObjWait { lb.imBau[t as usize] += 1; }
         }
     }
+    // Seltenerz-Minen: die der Basis mit der naechsten Seltenerz-Schmelze (op2-ki#29, erz::seltenMinenDerBasis), nicht die in
+    // ihrem Gebiet -- sonst zaehlte die Startbasis die Mine im Gebiet einer belieferten Basis nicht und baute immer neue
+    {
+        let t = mapRareOreMine as usize;
+        let m = super::erz::seltenMinenDerBasis(welt, z.spieler);
+        lb.geb[t] = m.len() as i32;
+        lb.imBau[t] = m.iter().filter(|&&u| welt.GetCurAction(u) == moObjWait).count() as i32;
+    }
+    // Bedarfe je Basis (op2-ki#21, PAR bedarfJeBasis): im Modus A deckt der Spieler die Kolonie als Ganzes -- fuer ihre Typen
+    // gelten die spielerweiten Zahlen, dazu die offenen Plaetze der anderen Basen (Auftraege der Startbasis dort)
+    if !super::basiswahl::modusB(z) {
+        for t in 0..128i32 {
+            if !super::basiswahl::spielerweit(t) { continue; }
+            lb.geb[t as usize] = l.geb[t as usize];
+            lb.imBau[t as usize] = l.imBau[t as usize] + offenAndere(z, t);
+        }
+    } else if basisNr(z) == 0 {
+        // Modus B: die Startbasis deckt Wohnraum, Nahrung und Moral nur fuer ihre eigenen Leute (die anderen Basen fuer ihre)
+        let mut leute = 0;
+        for k in 1..anzahlBasen(z) {
+            let b = &z.basen[k];
+            if b.gruendung != 1 { continue; }
+            let (bx, by) = super::zustand::basisMitte(z, k);
+            leute += super::basiswahl::leuteDerBasis(welt, z, l, bx, by, super::zweitbasis::BASIS_UMKREIS);
+        }
+        lb.menschen = (l.menschen - leute).max(0);
+        // Kapazitaeten der eigenen Gebaeude: Anteil der eigenen an allen (die Lage zaehlt sie spielerweit)
+        let anteil = |eigen: i32, alle: i32, kap: i32| if alle > 0 { kap * eigen.min(alle) / alle } else { kap };
+        let w0: i32 = super::basiswahl::WOHNEN.iter().map(|&t| lb.geb[t as usize]).sum();
+        let wa: i32 = super::basiswahl::WOHNEN.iter().map(|&t| l.geb[t as usize]).sum();
+        lb.wohnraum = anteil(w0, wa, l.wohnraum);
+        lb.medKap = anteil(lb.geb[mapMedicalCenter as usize], l.geb[mapMedicalCenter as usize], l.medKap);
+        lb.freizeitKap = anteil(lb.geb[mapRecreationFacility as usize], l.geb[mapRecreationFacility as usize], l.freizeitKap);
+    }
     Some(lb)
+}
+
+/// Offene Plaetze (aufgezeichnet, noch nicht stehend) des Typs an den anderen Basen als der gerade bearbeiteten (op2-ki#21)
+pub fn offenAndere(z: &Zustand, typ: i32) -> i32 {
+    let a = basisNr(z);
+    let mut n = 0;
+    for k in 0..anzahlBasen(z) {
+        if k == a { continue; }
+        // die Felder von Basis k: Basis 0 liegt waehrend des Durchgangs einer anderen in z.basen[a]
+        let b = if k == 0 { &z.basen[a] } else { &z.basen[k] };
+        for i in 0..b.anzahlPlaetze.max(0) as usize {
+            let q = b.plaetze[i];
+            if q.typ as i32 == typ && (q.zustand == P_FAHRT || q.zustand == P_BAUT) { n += 1; }
+        }
+    }
+    n
 }
 
 /// Befehlsprotokoll (nur Rust, Diagnose): mit OP2KI_BEFEHLE=<Datei> haengt jeder Fahrbefehl "Tick Befehl Einheit x y" an.

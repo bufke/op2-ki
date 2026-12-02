@@ -25,6 +25,8 @@ pub fn rang(welt: &mut dyn Welt, z: &Zustand, l: &Lage, typ: i32) -> i32 {
         mapStandardLab => { let r = 30 + z.laborNutzen[2] * 6 / 10; if r < 64 { 64 } else { r } }
         // Seltenerz: so wichtig wie gewoehnliches Erz, sobald das gewaehlte Kampffahrzeug Seltenerz braucht
         mapRareOreSmelter | mapRareOreMine => {
+            // op2-ki#27: ein Missionsbefehl (Zweitbasis) wartet auf Seltenerz -- ueber Agridome (85), unter Wachtuermen (88)
+            if super::super::zweitbasis::seltenFuerBefehl(welt, z) > 0 && l.selten < l.seltenMax.max(1) { return 86; }
             if seltenGewollt(welt, z) || (empMoeglich(welt, z) && empLohnt(welt, z, None)) { 80 } else if ziel { 62 } else { 30 } // auch fuer die EMP-Rakete
         }
         mapSpaceport => if ziel { 62 } else if !welt.IsEden(z.spieler) && hatTech(welt, z, 12201) { 78 } else { 30 }, // EMP-Rakete
@@ -50,6 +52,18 @@ pub fn rang(welt: &mut dyn Welt, z: &Zustand, l: &Lage, typ: i32) -> i32 {
         // Lager: immer zuerst stilllegen -- ein volles Lager schadet nicht, ein fehlender Arbeiter schon (Spieler).
         mapCommonStorage | mapRareStorage => 10,
         _ => 35,
+    }
+}
+
+/// Rang einer Fahrzeugbestellung in der Erz-Rangliste ueber alle Basen (op2-ki#25, Plan op2-ki#9 "eine Rangliste nach Nutzen"):
+/// der Rang des Gebaeudes, dem das Fahrzeug dient -- Robo-Miner und Lastwagen der Mine, ConVec und Earthworker der
+/// Strukturfabrik (ohne sie baut keine Basis). Andere Fahrzeuge (Kampf, Spaeher, Raumfahrt): None, sie pruefen weiter nur
+/// das Lager.
+pub fn fahrzeugRang(welt: &mut dyn Welt, z: &Zustand, l: &Lage, typ: i32) -> Option<i32> {
+    match typ {
+        mapRoboMiner | mapCargoTruck => Some(rang(welt, z, l, mapCommonOreMine)),
+        mapConVec | mapEarthworker => Some(rang(welt, z, l, mapStructureFactory)),
+        _ => None,
     }
 }
 

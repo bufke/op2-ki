@@ -66,7 +66,12 @@ pub fn fahrzeugWahl(welt: &mut dyn Welt, z: &Zustand, l: &Lage, warum: &mut Cow<
     }
     // Basis ohne eigene Fabrik (automatische Zweitbasis): Lastwagen fuer ihre Routen, Robo-Miner fuer ihre Mine
     if let Some(ty) = super::super::anmeldung::fahrzeugWunsch(welt, z) {
-        fzPruefe(welt, z, l, &mut beste, ty, 45, if ty == mapCargoTruck { "Lastwagen fuer die Routen der Zweitbasis" } else { "Robo-Miner fuer die Mine der Zweitbasis" });
+        fzPruefe(welt, z, l, &mut beste, ty, 45, match ty {
+            t if t == mapCargoTruck => "Lastwagen fuer die Routen der Zweitbasis",
+            t if t == mapRoboMiner => "Robo-Miner fuer die Mine der Zweitbasis",
+            t if t == mapConVec => "ConVec fuer die eigene Gruppe der Zweitbasis",
+            _ => "Earthworker fuer die eigene Gruppe der Zweitbasis",
+        });
     }
     if l.fz[ix(mapRoboSurveyor)] == 0 && l.geb[ix(mapCommonOreMine)] < MAX_MINEN as i32 { fzPruefe(welt, z, l, &mut beste, mapRoboSurveyor, 15, "Baken vermessen"); }
     // Missionsmodus, Rolle Kolonie: ein zweiter Vermesser erkundet die Baken der Umgebung
@@ -236,6 +241,15 @@ pub fn fahrzeuge(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
         melde(welt, z, "arbeit", mapVehicleFactory, vx, vy, &txt);
         return;
     }
+    // Fahrzeugfabrik-Pool (op2-ki#9 Stufe 2, Plan 01.12.): jede Bestellung hat eine Zielbasis -- die wuenschende Basis bei
+    // einem offenen Wunsch dieses Typs, sonst die Startbasis; es baut die laufende Fabrik mit der kuerzesten Lieferzeit
+    // (Warteschlange + Fahrweg) dorthin
+    let vf = if typ != mapNone {
+        let (zx, zy) = match super::super::anmeldung::fahrzeugWunschZiel(welt, z) { Some((wt, x, y)) if wt == typ => (x, y), _ => (z.bx, z.by) };
+        super::super::anmeldung::fabrikFuer(welt, z, typ, zx, zy).map(|(v, _)| v).unwrap_or(vf)
+    } else { vf };
+    let vl = welt.Location(vf);
+    let (vx, vy) = exy(welt, z, vl);
     wirtschaftVorrang(welt, z, vf, typ, &warum, t);
     if welt.IsBusy(vf) || t < z.fzPauseBis { return; }
     if typ == mapNone {
@@ -278,6 +292,7 @@ pub fn fahrzeuge(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     }
     welt.DoProduce(vf, typ, waffe);
     daten::fahrzeug(welt, z, l, typ, waffe, "ki");   // Datensammler, nur beobachten
+    super::super::anmeldung::fahrzeugWunschErfuellt(z, typ);
     z.fzVf = vf;
     if !istKampfFz(welt, typ) { z.wirtVorrang = 0; }
     z.fzTyp = typ; z.fzSeit = t;

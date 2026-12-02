@@ -306,16 +306,16 @@ pub(super) fn wahlVerteidigung(welt: &mut dyn Welt, z: &Zustand, l: &Lage, b: i3
             if waehle(welt, z, l, mapVehicleFactory, b, false, w, &format!("{}", t2)) { return true; }
         }
     }
-    let mut extraWT = if PAR(z.spieler).gelaende > 0.0 { super::erweiterung::passTuermeSoll(welt, z) } else { 0 };
-    // Eden ohne Railgun (Nutzer 2026-11-20): Laser verliert gegen Mikrowelle (Arena: ein Drittel bis doppelt so viel Erz
-    // noetig), eine Turmstellung haelt dagegen -- mehr Tuerme (PAR laserTuerme) und ein eigener Turmanteil (laserTurmAnteil)
-    let laserZeit = welt.IsEden(z.spieler) && !hatTechId(welt, z, 5506);
-    if laserZeit { extraWT += PAR(z.spieler).laserTuerme as i32; }
+    let (anteil, laserExtra) = turmAnteilJetzt(welt, z);
+    let extraWT = laserExtra + if PAR(z.spieler).gelaende > 0.0 { super::erweiterung::passTuermeSoll(welt, z) } else { 0 };
     if hatGeb(welt, z, l, mapGuardPost) >= MAX_WT + extraWT { return false; }
     // Weniger Tuerme: Tuerme nur, solange noch kein Kampffahrzeug gebaut werden kann, oder bis zum Turm-Anteil am Soll
     {
         let fahrzeugGeht = fahrgestellWahl(welt, z, 1 << 20) != 0 && hatGeb(welt, z, l, mapVehicleFactory) != 0;
-        let turmWert = z.eigeneWTWert + (geplant(welt, z, mapGuardPost) + l.kitsImSpiel[ix(mapGuardPost)] + l.imBau[ix(mapGuardPost)]) * WERT_WT;
+        // Eigenes Budget je Basis (op2-ki#11 Stufe 2): mit mehreren Basen zaehlen nur die Tuerme der Startbasis (ihre Sicht);
+        // die Zweitbasen rechnen ihr Soll selbst (basisTurmSoll). Mit einer Basis ist das z.eigeneWTWert.
+        let wtWert = if anzahlBasen(z) > 1 { turmWertDa(welt, z) } else { z.eigeneWTWert };
+        let turmWert = wtWert + (geplant(welt, z, mapGuardPost) + l.kitsImSpiel[ix(mapGuardPost)] + l.imBau[ix(mapGuardPost)]) * WERT_WT;
         let turmWert = if PAR(z.spieler).gelaende > 0.0 && super::erweiterung::passOffen(welt, z) { (turmWert as f64 / 2.0) as i32   /* Turm am Pass zaehlt halb (frueher engTurmFaktor) */ } else { turmWert };
         let so = PAR(z.spieler).sonde;
         if so >= 2.0 && (welt.Tick() as f64) >= so && (welt.Tick() as f64) < so + 600.0 {
@@ -323,12 +323,57 @@ pub(super) fn wahlVerteidigung(welt: &mut dyn Welt, z: &Zustand, l: &Lage, b: i3
             melde(welt, z, "sonde", mapGuardPost, 0, 0, &format!("Sonde Turm fahrzeugGeht {} turmWert {} (wt {} geplant {} kits {} imBau {}) soll {} anteil {:.6} wt {}",
                 fahrzeugGeht as i32, turmWert, z.eigeneWTWert, g, k1, k2, z.sollArmee, z.turmAnteil, hg));
         }
-        let anteil = if laserZeit && PAR(z.spieler).laserTurmAnteil > 0.0 { PAR(z.spieler).laserTurmAnteil } else { z.turmAnteil };
         if fahrzeugGeht && turmWert as f64 >= z.sollArmee as f64 * anteil { return false; }
     }
     // Unter Druck darf die Verteidigung auch vorgemerktes Erz nehmen
     return waehle(welt, z, l, mapGuardPost, b, z.bedrohung >= 50, w, &format!("Wachturm (Feind Wert {}, eigener {}, Soll {}, fehlt {}, Bedrohung {})",
                   z.feindArmee, z.eigeneArmee, z.sollArmee, fehlt, z.bedrohung));
+}
+
+/// Turm-Anteil am Armee-Soll und Zuschlag an Tuermen zur Zeit (fuer jede Basis gleich). Eden ohne Railgun (Nutzer
+/// 2026-11-20): Laser verliert gegen Mikrowelle (Arena: ein Drittel bis doppelt so viel Erz noetig), eine Turmstellung haelt
+/// dagegen -- mehr Tuerme (PAR laserTuerme) und ein eigener Turmanteil (laserTurmAnteil).
+pub fn turmAnteilJetzt(welt: &mut dyn Welt, z: &Zustand) -> (f64, i32) {
+    let laserZeit = welt.IsEden(z.spieler) && !hatTechId(welt, z, 5506);
+    let anteil = if laserZeit && PAR(z.spieler).laserTurmAnteil > 0.0 { PAR(z.spieler).laserTurmAnteil } else { z.turmAnteil };
+    (anteil, if laserZeit { PAR(z.spieler).laserTuerme as i32 } else { 0 })
+}
+
+/// Kampfwert der fertigen Tuerme, die diese Welt sieht (in der Basis-Schleife: die der Basis)
+pub fn turmWertDa(welt: &mut dyn Welt, z: &Zustand) -> i32 {
+    let mut w = 0;
+    for b in welt.PlayerBuildingEnum(z.spieler, mapGuardPost) {
+        if welt.IsLive(b) && welt.GetCurAction(b) != moObjWait { w += kampfWert(welt, b); }
+    }
+    w
+}
+
+/// Hoechstens so viele Tuerme hat eine belieferte Basis (ohne eigene Strukturfabrik; Nutzer 01.12.: als Bausaetze von daheim)
+pub const TURM_BELIEFERT_MAX: i32 = 2;
+
+/// Gewicht des Turmsolls einer Basis gegen die Startbasis (op2-ki#11 Stufe 2): Wert x (0,5 + Bedrohung dort) gegen dasselbe
+/// der Startbasis, hoechstens 1. Die Startbasis hat 1 (ihr Soll wie bisher).
+pub fn turmGewicht(w0: f64, b0: f64, wk: f64, bk: f64) -> f64 {
+    let n = w0.max(1.0) * (0.5 + b0.clamp(0.0, 1.0));
+    (wk.max(0.0) * (0.5 + bk.clamp(0.0, 1.0)) / n).clamp(0.0, 1.0)
+}
+
+/// Turmsoll der Basis k (op2-ki#11 Stufe 2, Plan 01.12.): dieselbe Rechnung wie die Startbasis (wahlVerteidigung: Turm-Anteil
+/// am Armee-Soll, Hoechstzahl MAX_WT + Laser-Zuschlag), mit eigenem Budget je Basis: Soll-Kampfwert = Armee-Soll x Anteil x
+/// turmGewicht (Wert wie bei den Wachen: Basiswert + Kommandozentrale als Ziel, Bedrohung am Ort aus den Zwecken). Ohne
+/// moegliches Kampffahrzeug wie daheim bis zur Hoechstzahl. Belieferte Basen (ohne eigene Strukturfabrik) hoechstens
+/// TURM_BELIEFERT_MAX. Ergebnis: (Soll-Kampfwert, Hoechstzahl).
+pub fn basisTurmSoll(welt: &mut dyn Welt, z: &Zustand, l: &Lage, k: usize, beliefert: bool) -> (f64, i32) {
+    let (anteil, laserExtra) = turmAnteilJetzt(welt, z);
+    let mut hoechst = MAX_WT + laserExtra;
+    if beliefert { hoechst = hoechst.min(TURM_BELIEFERT_MAX); }
+    let fahrzeugGeht = fahrgestellWahl(welt, z, 1 << 20) != 0 && l.geb[ix(mapVehicleFactory)] != 0;
+    if !fahrzeugGeht { return (f64::MAX, hoechst); }
+    let cc = super::kampf::schwachZielWert(welt, mapCommandCenter, z.spieler) as f64;
+    let g = if k == 0 || k >= anzahlBasen(z) { 1.0 } else {
+        turmGewicht(super::super::zwecke::basisWert(z, 0) + cc, z.basen[0].bedrohung, super::super::zwecke::basisWert(z, k) + cc, z.basen[k].bedrohung)
+    };
+    (z.sollArmee as f64 * anteil * g, hoechst)
 }
 
 /// Wirtschaft: Labor fuer die Forschung, Fahrzeugfabrik, Schmelze, Garage, Robot Command Center, Erz/Seltenerz, Lager
@@ -392,9 +437,9 @@ pub(super) fn wahlWirtschaft(welt: &mut dyn Welt, z: &Zustand, l: &Lage, b: i32,
     }
     // Lager nur, wenn ein vorgemerktes Vorhaben mehr Erz braucht, als ins Lager passt -- ein volles Lager ist kein Grund.
     let lager = hatGeb(welt, z, l, mapCommonStorage);
-    if lager < 2 && l.erzMax > 0 && l.vorErz > l.erzMax && l.imBau[ix(mapCommonStorage)] == 0
+    if lager < 2 && l.erzMax > 0 && l.vorErz + l.vorUeber > l.erzMax && l.imBau[ix(mapCommonStorage)] == 0
         && waehle(welt, z, l, mapCommonStorage, b, false, w, &format!("{} braucht {} Erz, Lager fasst {} (Lager {} von max. 2)",
-                  l.vorFuer, l.vorErz, l.erzMax, lager)) { return true; }
+                  l.vorFuer, l.vorErz + l.vorUeber, l.erzMax, lager)) { return true; }
     false
 }
 
@@ -487,8 +532,10 @@ pub fn bauWahl(welt: &mut dyn Welt, z: &Zustand, l: &Lage) -> Wahl {
     if seltenErwartet(welt, z, l) {
         let sv = (100.0 * seltenVorteil(welt, z)) as i32;
         let sg = (100.0 * PAR(z.spieler).seltenGewinn) as i32;
-        if waehle(welt, z, l, mapRareOreSmelter, B_WIRTSCHAFT, false, &mut w, &format!("Seltenerz-Schmelze: Fahrzeuge mit Seltenerz bringen {} % mehr Kampfkraft je Erz (Schwelle {} %)",
-                  sv, sg)) { return w; }
+        let befehl = super::super::zweitbasis::seltenFuerBefehl(welt, z);
+        let text = if seltenGewollt(welt, z) { format!("Seltenerz-Schmelze: Fahrzeuge mit Seltenerz bringen {} % mehr Kampfkraft je Erz (Schwelle {} %)", sv, sg) }
+            else { format!("Seltenerz-Schmelze: Befehl/Zweitbasis braucht {} Seltenerz (ConVec/Lastwagen), vorhanden {}", befehl, l.selten) };
+        if waehle(welt, z, l, mapRareOreSmelter, B_WIRTSCHAFT, false, &mut w, &text) { return w; }
     }
     // Rust (PAR fabrikErz): weitere Fahrzeugfabrik, sobald der Erzzufluss mehr ist, als die Fabriken verbauen -- unabhaengig
     // vom Bau-Kuchen und vom Armee-Soll (Nutzer 2026-11-17: die KI hatte nur eine Fabrik und griff zu selten an)

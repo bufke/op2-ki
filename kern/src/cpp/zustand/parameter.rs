@@ -73,7 +73,8 @@ pub struct Parameter {
     pub zbTuerme: f64,
     /// Fahrzeugfabrik an der Zweitbasis (0/1)
     pub zbFabrik: f64,
-    /// Strukturfabrik an der Zweitbasis (0/1)
+    /// Strukturfabrik an der Zweitbasis und am Aussenposten der Mission Groesse 4 (selbststaendige Bauweise, op2-ki#9): 0 nie,
+    /// 1 nach Nutzen (Lieferkosten gegen Kosten), 2 immer
     pub zbStruktur: f64,
     /// Zweitbasis nur, wenn der Feind mindestens so viel weiter weg ist als wir (Faktor)
     pub zbFeindAbstand: f64,
@@ -101,11 +102,20 @@ pub struct Parameter {
     /// Gruendungsplaner (op2-ki#7, Mehrbasen 1): neue Basen nach Nutzen gegen Kosten und Risiko statt der Sperren aus
     /// bereit() (zbArmee, zbBedrohung, zbFeind, zbOffen, zbErz, zbArbeiter, zbUeberschuss) und ohne feste Zahl zbAnzahl (0 = aus: bisheriger Weg)
     pub gruendung: f64,
+    /// Personal ueber alle Basen (op2-ki#10): Rang eines Gebaeudes fuers Personal = Rang des Typs x Gewicht seiner Basis; das
+    /// Gewicht (Basiswert gegen den der Startbasis) liegt in 1 +- personalSpanne (0 = alle Basen gleich)
+    pub personalSpanne: f64,
+    /// Bedarfe je Basis (op2-ki#21, Bauwahl je Basis aus ihrer Lage): 0 = Modus A "Kolonie spielerweit" (Wohnraum, Nahrung,
+    /// Labore, Moral, Raumfahrt deckt der Spieler als Ganzes; je Basis Schmelzen/Minen, Tuerme, Garage, Strom nur selbststaendig),
+    /// 1 = Modus B "alles je Basis" (jede Basis deckt auch Wohnraum, Nahrung und Moral fuer ihre Leute)
+    pub bedarfJeBasis: f64,
     /// Gruendungsplaner: Gewicht des Risikos (Verlustchance x Wert der Basis); Rollen setzen es (defensiv/Kolonie vorsichtig,
     /// aggressiv mutig)
     pub gpRisiko: f64,
     /// Gruendungsplaner: hoechstens so viele Basen ausser der Startbasis (nur Obergrenze fuer Tests, hoechstens 7 = MAX_BASEN - 1)
     pub gpAnzahl: f64,
+    /// Gruendungsplaner, Anlaesse Platzmangel, Ausweichen und Front/Vorposten (op2-ki#23, Stufen 2+3; 0 = nur Anlass Erz)
+    pub gpAnlaesse: f64,
     /// Kein Platz am Roehrenstutzen: freien Platz bis zu diesem Abstand nehmen und per Roehre anschliessen (0 = nie)
     pub platzFern: f64,
     /// Platz ohne Anschluss (neues Modell): Wertung je noetiger Roehrenkachel, in Abstand^2-Kacheln zur Basismitte
@@ -400,8 +410,11 @@ impl Default for Parameter {
             zbUeberschuss: 1.0,
             zbInstanz: 1.0,
             gruendung: 1.0,
+            personalSpanne: 0.3,
+            bedarfJeBasis: 0.0,
             gpRisiko: 1.0,
             gpAnzahl: 7.0,
+            gpAnlaesse: 0.0,
             platzFern: 12.0,
             roehreKachel: 20.0,
             vorplan: 1.0,

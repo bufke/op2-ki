@@ -32,6 +32,7 @@ pub mod rollen;
 pub mod anmeldung;
 pub mod basiswelt;
 pub mod zwecke;
+pub mod basiswahl;
 pub mod befehl;
 pub mod daten;
 pub mod ablauf;

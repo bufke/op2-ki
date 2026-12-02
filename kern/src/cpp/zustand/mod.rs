@@ -58,6 +58,9 @@ pub struct Lage {
     pub vorErz: i32,   // vom Ziel vorgemerkt (vormerkungen())
     pub vorSelten: i32,   // vom Ziel vorgemerkt (vormerkungen())
     pub vorFuer: &'static str,
+    /// Erz einer Vormerkung, das ueber die Speichergrenze hinaus nicht vorgemerkt wurde (op2-ki#24) -- zaehlt nur fuer den Wunsch
+    /// nach einem Lager, haelt aber nichts fest
+    pub vorUeber: i32,
     pub arbFehlt: i32,   // Arbeiter / Wissenschaftler, die fertigen (nicht stillgelegten) Gebaeuden fehlen
     pub wissFehlt: i32,   // Arbeiter / Wissenschaftler, die fertigen (nicht stillgelegten) Gebaeuden fehlen
     pub unbesetzt: [i32; 128],   // fertige Gebaeude je Typ ohne Arbeiter -- davon nicht noch eins bauen
@@ -102,6 +105,7 @@ impl Default for Lage {
             vorErz: 0,
             vorSelten: 0,
             vorFuer: "-",
+            vorUeber: 0,
             arbFehlt: 0,
             wissFehlt: 0,
             unbesetzt: [0; 128],

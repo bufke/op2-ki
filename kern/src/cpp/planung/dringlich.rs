@@ -51,7 +51,8 @@ pub fn dringlichkeit(welt: &mut dyn Welt, z: &Zustand, l: &Lage) -> Dringlichkei
         let fb = fahrzeugBedarf(welt, z, l, &mut w);
         wir(&mut d, fb, "Fahrzeuge gebraucht, keine Fahrzeugfabrik");
     }
-    if l.erzMax > 0 && l.vorErz > l.erzMax { wir(&mut d, (l.vorErz - l.erzMax) * 100 / l.vorErz, "Lager zu klein fuer ein Vorhaben"); }
+    let vor = l.vorErz + l.vorUeber;
+    if l.erzMax > 0 && vor > l.erzMax { wir(&mut d, (vor - l.erzMax) * 100 / vor, "Lager zu klein fuer ein Vorhaben"); }
     if z.laborWunsch != 0 && hatGeb(welt, z, l, z.laborWunsch) == 0 && kitMoeglich(welt, z, z.laborWunsch) { wir(&mut d, z.laborWert, "Labor fehlt fuer die Forschung"); }
     {
         let fehlt = kampfFehlt(welt, z, l);
@@ -161,7 +162,9 @@ pub fn fabrikErwartet(welt: &mut dyn Welt, z: &Zustand, l: &Lage) -> bool {
 /// C++: bool seltenErwartet(const Zustand& z, const Lage& l)  (op2_ki.hpp:2196)
 pub fn seltenErwartet(welt: &mut dyn Welt, z: &Zustand, l: &Lage) -> bool {
     if hatGeb(welt, z, l, mapRareOreSmelter) != 0 || l.imBau[ix(mapRareOreSmelter)] != 0 || l.geb[ix(mapVehicleFactory)] == 0 { return false; }
-    if !hatTech(welt, z, TECH_SELTENERZ) || !kitMoeglich(welt, z, mapRareOreSmelter) || !seltenGewollt(welt, z) { return false; }
+    // op2-ki#27: auch, wenn ein Missionsbefehl oder die Zweitbasis Seltenerz braucht, das fehlt (ConVec/Lastwagen nach Tech 5317)
+    if !hatTech(welt, z, TECH_SELTENERZ) || !kitMoeglich(welt, z, mapRareOreSmelter) { return false; }
+    if !seltenGewollt(welt, z) && super::super::zweitbasis::seltenFuerBefehl(welt, z) == 0 { return false; }
     seltenBakeDa(welt, z)
 }
 

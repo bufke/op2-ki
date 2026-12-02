@@ -486,6 +486,9 @@ pub fn bereit(welt: &mut dyn Welt, z: &Zustand, t: i32, seit: i32) -> Option<boo
     })
 }
 
+/// Liegt ein Angriffsbefehl der Mission vor? Dann holt die Hilfe bei Angriff (op2-ki#11) weder Fahrzeuge aus der
+/// Sammelgruppe noch bricht sie den Angriff ab -- der Befehl der Mission geht vor.
+pub fn angriffBefohlen(z: &Zustand) -> bool { mit(z, |s| s.angriff.is_some()) }
 /// Angriffsbefehl: nur die Sammelgruppe zieht los (Liste/beste); "vorhanden" nimmt auch die Wache mit
 pub fn nurSammel(z: &Zustand) -> bool { mit(z, |s| s.angriff.as_ref().is_some_and(|a| matches!(a.truppe, Truppe::Liste(_) | Truppe::Beste(_)))) }
 pub fn alleMit(z: &Zustand) -> bool { mit(z, |s| s.angriff.as_ref().is_some_and(|a| a.truppe == Truppe::Vorhanden)) }

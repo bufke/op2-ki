@@ -13,9 +13,11 @@ pub fn hoechsteEinheit(welt: &mut dyn Welt) -> i32 {
 pub fn mineAuf(welt: &mut dyn Welt, l: Loc) -> bool {
     // ueber die Gebaeudelisten (wie jetzt C++): der LocationEnumerator des Spiels liefert eine Mine erst nach einer
     // unbekannten Weile (gemessen 2026-11-12: 840 Ticks lang nicht)
+    // alle Minen, auch die einer anderen Basis des Spielers (in einer BasisWelt sieht die Basis nur ihre eigenen; sonst galt
+    // die Bake unter der Mine der Zweitbasis als frei und die Startbasis schickte endlos Robo-Miner hin, op2-ki#29)
     for p in 0..welt.NoPlayers() {
         for typ in [mapCommonOreMine, mapRareOreMine] {
-            for u in welt.PlayerBuildingEnum(p, typ) {
+            for u in super::super::basiswelt::ohneSicht(|| welt.PlayerBuildingEnum(p, typ)) {
                 if welt.IsLive(u) { let m = welt.Location(u); if m.x == l.x && m.y == l.y { return true; } }
             }
         }
@@ -50,7 +52,11 @@ pub(super) fn bakePruefe(welt: &mut dyn Welt, z: &Zustand, erzTyp: i32, s: &mut 
     // Missionsmodus: Minen nur im Umkreis minenUmkreis der Basis und hoechstens minenJeSorte je Sorte (die zweite Basis
     // erschliesst ihre Baken selbst, zweitbasis.rs)
     let pm = PAR(z.spieler);
-    if pm.minenUmkreis > 0.0 || pm.minenJeSorte > 0.0 {
+    // op2-ki#27: braucht ein Befehl (Zweitbasis) Seltenerz und liegt keine Seltenerz-Bake im Umkreis, nimmt die Startbasis
+    // jede freie (cAuto7Basis: die einzige liegt am Ort des befohlenen Postens -- dessen Schmelze uebernimmt die Mine spaeter,
+    // routenSelten fuehrt jede Mine zur naechsten Seltenerz-Schmelze)
+    let befehl = erzTyp == 1 && super::super::zweitbasis::seltenFuerBefehl(welt, z) > 0;
+    if !befehl && (pm.minenUmkreis > 0.0 || pm.minenJeSorte > 0.0) {
         let (bx, by) = exy(welt, z, l);
         let r2 = (pm.minenUmkreis * pm.minenUmkreis) as i32;
         if pm.minenUmkreis > 0.0 && abstand2(welt, bx, by, z.bx, z.by) > r2 { return; }

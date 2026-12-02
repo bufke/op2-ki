@@ -46,6 +46,7 @@ pub fn truppenfuehrung(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage, t: i32) -
     }
     hinweis(welt, z, "ki::kampfFuehrung/reserve"); reserveFuehren(welt, z);
     aussenpostenVerteilen(welt, z, t, &pl);
+    hinweis(welt, z, "ki::kampfFuehrung/basen"); basenVerteilen(welt, z, &pl);
     let mut b = streunerAufnehmen(welt, z, t, &pl, &soll);
     hinweis(welt, z, "ki::kampfFuehrung/geleit"); geleitSchutz(welt, z, t, &pl);
     hinweis(welt, z, "ki::kampfFuehrung/verfolgen"); verfolgen(welt, z);
@@ -93,7 +94,37 @@ thread_local! {
     /// PAR wachePatrouille: aktueller Patrouillenpunkt (1-basiert) und Zahl der Punkte je Spieler
     static PATROUILLE: std::cell::RefCell<[Option<(usize, usize)>; 8]> = const { std::cell::RefCell::new([None; 8]) };
 }
-pub fn zuruecksetzen_fuehrung() { PATROUILLE.with(|p| *p.borrow_mut() = [None; 8]); }
+pub fn zuruecksetzen_fuehrung() {
+    PATROUILLE.with(|p| *p.borrow_mut() = [None; 8]);
+    BASIS_WACHE.with(|b| *b.borrow_mut() = [[(0, 0, 0); MAX_BASEN]; 8]);
+    HILFE_GEMELDET.with(|h| *h.borrow_mut() = [[0; MAX_BASEN]; 8]);
+    AUS_SAMMEL.with(|a| *a.borrow_mut() = Default::default());
+    UMGELENKT.with(|u| *u.borrow_mut() = [(0, 0, 0); 8]);
+}
+
+thread_local! {
+    /// Wachen je Basis (op2-ki#11): FightGroup (0 = keine) und Mitte der Basis, fuer die sie angelegt wurde, je Spieler und Basis
+    static BASIS_WACHE: std::cell::RefCell<[[(Gruppe, i32, i32); MAX_BASEN]; 8]> = const { std::cell::RefCell::new([[(0, 0, 0); MAX_BASEN]; 8]) };
+}
+/// Hilfe bei Angriff (op2-ki#11): umgelenkte Angriffstruppe je Spieler -- (Basis, Fahrzeuge, bis Tick). Die Entscheidung
+/// fiel mit der Fahrzeit von der Truppe aus und dem Ertrag des Angriffs als Kosten (angriffUmlenken); basisHilfe rechnet
+/// danach von der Wache aus mit anderen Kosten und koennte die Hilfe verwerfen -- dann kehrte die Truppe umsonst um. Bis zum
+/// Ablauf (Fahrzeit + Fallzeit) oder bis der Angriff dort vorbei ist, bekommt die Basis mindestens diese Fahrzeuge.
+thread_local! { static UMGELENKT: std::cell::RefCell<[(usize, i32, i32); 8]> = const { std::cell::RefCell::new([(0, 0, 0); 8]) }; }
+/// Hilfe bei Angriff (op2-ki#11): Helfer, die aus der Sammelgruppe an eine Basis-Wache gingen (gehen dorthin zurueck)
+thread_local! { static AUS_SAMMEL: std::cell::RefCell<[Vec<Id>; 8]> = std::cell::RefCell::new(Default::default()); }
+/// Hilfe bei Angriff (op2-ki#11 Stufe 3): Tick der letzten Meldung je Spieler und Basis
+thread_local! { static HILFE_GEMELDET: std::cell::RefCell<[[i32; MAX_BASEN]; 8]> = const { std::cell::RefCell::new([[0; MAX_BASEN]; 8]) }; }
+/// Gruppen der Basis-Wachen des Spielers (fuer die Verteilung in planung::basisWachen)
+pub fn basisWacheGruppen(sp: i32) -> Vec<Gruppe> {
+    BASIS_WACHE.with(|b| b.borrow()[(sp & 7) as usize].iter().filter(|e| e.0 != 0).map(|e| e.0).collect())
+}
+/// Nach einem Absturz der Kampffuehrung: Basis-Wachen neu anlegen (wie die anderen Gruppen)
+pub fn basisWachenVergessen(sp: i32) {
+    BASIS_WACHE.with(|b| b.borrow_mut()[(sp & 7) as usize] = [(0, 0, 0); MAX_BASEN]);
+    AUS_SAMMEL.with(|a| a.borrow_mut()[(sp & 7) as usize].clear());
+    UMGELENKT.with(|u| u.borrow_mut()[(sp & 7) as usize] = (0, 0, 0));
+}
 
 /// Plaetze von Wache und Sammelgruppe
 fn plaetzeBestimmen(welt: &mut dyn Welt, z: &mut Zustand) -> Plaetze {
@@ -360,6 +391,7 @@ fn sollzahlen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) -> Soll {
         let fehlt = z.sollArmee - turm;
         wacheZiel = if fehlt > 0 { (fehlt + wert - 1) / wert } else { 0 };
         for i in 0..6 { wacheZiel += aussenFahrzeuge(welt, z, i); }
+        wacheZiel += basisWachen(welt, z).iter().sum::<i32>();   // Wachen je Basis (op2-ki#11)
         let angriffSoll = mobilSoll(welt, z, true) - mobilSoll(welt, z, false);
         sammelZiel = if angriffSoll > 0 { (angriffSoll + wert - 1) / wert } else { 0 };
         // Rust (kampfModell): wehrloser Feind (keine Armee, keine Tuerme) -- daheim droht nichts, also kommt alles in die
@@ -514,6 +546,99 @@ fn aussenpostenVerteilen(welt: &mut dyn Welt, z: &mut Zustand, t: i32, pl: &Plae
     }
 }
 
+/// Wachen je Basis (op2-ki#11): Fahrzeuge aus der Wache an die Basen nach planung::basisWachen (Schwachstellen-Rechnung) bzw.
+/// zurueck. Die Basis-Wache wartet vor der Basis zum Feind hin (keine Heimwache in der Basis) und bewacht ihr Gebiet
+/// (Umkreis BASIS_WACHE_UMKREIS); eine aufgegebene oder neu belegte Basis gibt ihre Fahrzeuge an die Wache zurueck.
+fn basenVerteilen(welt: &mut dyn Welt, z: &mut Zustand, pl: &Plaetze) {
+    let sp = z.spieler; let si = (sp & 7) as usize;
+    // Missionsmodus (Plan 01.12.): ein Wachbereich im Befehl der Mission geht vor -- die Wache steht dort (plaetzeBestimmen),
+    // keine Verteilung an die Basen; vorhandene Basis-Wachen kehren in die Wache zurueck
+    let befohlen = super::super::befehl::wacheBereich(z).is_some();
+    let mut soll = if befohlen { [0i32; MAX_BASEN] } else { basisWachen(welt, z) };
+    // Hilfe bei Angriff nach Nutzen (op2-ki#11 Stufe 3): die angegriffene Basis bekommt mehr, wenn es sich lohnt; helfen
+    // duerfen Wache und Sammelgruppe (diese nur, solange kein Angriff laeuft und keiner befohlen ist)
+    let sammelFrei = z.kampfModus <= 1 && !super::super::befehl::angriffBefohlen(z);
+    let sammel: Vec<Id> = if sammelFrei { welt.GroupEnumerator(z.sammel) } else { Vec::new() };
+    let (mut hilfe, hilfeWarum) = if befohlen { ([0i32; MAX_BASEN], vec![String::new(); MAX_BASEN]) } else { basisHilfe(welt, z, pl.wx, pl.wy, &sammel) };
+    // umgelenkte Angriffstruppe (abbruchGrund): die Basis behaelt ihre Helfer bis zum Ablauf, solange sie angegriffen wird
+    let (uk, un, ubis) = UMGELENKT.with(|u| u.borrow()[si]);
+    if un > 0 {
+        let vorbei = befohlen || welt.Tick() > ubis || !basisWachbar(z, uk) || hilfeWarum[uk].is_empty();
+        if vorbei { UMGELENKT.with(|u| u.borrow_mut()[si] = (0, 0, 0)); }
+        else {
+            let mut nw = 0; gruppenWert(welt, z.wache, &mut nw);
+            let (g, _, _) = BASIS_WACHE.with(|b| b.borrow()[si][uk]);
+            let mut ng = 0; if g != 0 { gruppenWert(welt, g, &mut ng); }
+            hilfe[uk] = hilfe[uk].max(un.min(ng + nw - 1).max(0));
+        }
+    }
+    for k in 1..MAX_BASEN {
+        soll[k] = soll[k].max(hilfe[k]);
+        // Entscheidung in die Spur, je Basis hoechstens alle 2000 Ticks
+        if !hilfeWarum[k].is_empty() {
+            let t = welt.Tick();
+            let melden = HILFE_GEMELDET.with(|h| { let mut h = h.borrow_mut(); let e = &mut h[(sp & 7) as usize][k]; if *e == 0 || t - *e >= 2000 { *e = t.max(1); true } else { false } });
+            if melden { let (bx, by) = (z.basen[k].bx, z.basen[k].by); melde(welt, z, "kampf", mapLynx, bx, by, &hilfeWarum[k]); }
+        }
+    }
+    for k in 1..MAX_BASEN {
+        let (mut g, gx, gy) = BASIS_WACHE.with(|b| b.borrow()[si][k]);
+        let da = basisWachbar(z, k);
+        let (bx, by) = if da { (z.basen[k].bx, z.basen[k].by) } else { (gx, gy) };
+        let sk = if da && g != 0 && (gx, gy) != (bx, by) { 0 } else if da { soll[k] } else { 0 };   // andere Basis im Eintrag
+        if g == 0 && sk == 0 { continue; }
+        if g == 0 { g = welt.CreateFightGroup(sp); BASIS_WACHE.with(|b| b.borrow_mut()[si][k] = (g, bx, by)); }
+        let mut n = 0; let mut nw = 0;
+        gruppenWert(welt, g, &mut n); gruppenWert(welt, z.wache, &mut nw);
+        // Daempfung: um ein einzelnes Fahrzeug nicht hin- und herfahren (die Verteilung schwankt mit Armeegroesse und
+        // Mittelwert der Fahrzeuge um eins; gesehen ml4_05 Seed 1: 1-2-1-2 alle 400 Ticks) -- verkleinert wird erst ab zwei
+        // weniger oder ganz
+        let sk = if sk > 0 && sk == n - 1 { n } else { sk };
+        let mut geaendert = false;
+        while n > sk {
+            let Some(v) = welt.GroupEnumerator(g).into_iter().find(|&u| welt.IsLive(u) && kaempfer(welt, u)) else { break };
+            // Helfer aus der Sammelgruppe gehen dorthin zurueck (solange sie frei ist), die uebrigen in die Wache
+            let ausSammel = AUS_SAMMEL.with(|a| a.borrow()[si].contains(&v));
+            let zurueck = if ausSammel && sammelFrei && welt.TotalUnitCount(z.sammel) < GRUPPE_MAX { z.sammel } else { z.wache };
+            if welt.TotalUnitCount(zurueck) >= GRUPPE_MAX { break; }
+            welt.RemoveUnit(g, v); welt.TakeUnit(zurueck, v); n -= 1; geaendert = true;
+            if ausSammel { AUS_SAMMEL.with(|a| a.borrow_mut()[si].retain(|&x| x != v)); }
+        }
+        while n < sk && nw > 1 {
+            let Some(v) = welt.GroupEnumerator(z.wache).into_iter().find(|&u| welt.IsLive(u) && kaempfer(welt, u)) else { break };
+            if welt.TotalUnitCount(g) >= GRUPPE_MAX { break; }
+            welt.RemoveUnit(z.wache, v); welt.TakeUnit(g, v); n += 1; nw -= 1; geaendert = true;
+        }
+        // Wache reicht nicht fuer die Hilfe: der Rest aus der Sammelgruppe (basisHilfe hat sie mitgezaehlt)
+        while n < sk && n < hilfe[k] && sammelFrei {
+            let Some(v) = welt.GroupEnumerator(z.sammel).into_iter().find(|&u| welt.IsLive(u) && kaempfer(welt, u)) else { break };
+            if welt.TotalUnitCount(g) >= GRUPPE_MAX { break; }
+            welt.RemoveUnit(z.sammel, v); welt.TakeUnit(g, v); n += 1; geaendert = true;
+            AUS_SAMMEL.with(|a| a.borrow_mut()[si].push(v));
+        }
+        if geaendert {
+            // Warteplatz vor der Basis zum Feind hin, auf freiem Feld; bewacht wird das Gebiet der Basis
+            let (mut ux, mut uy) = (0.0f64, 0.0f64);
+            feindRichtung(welt, z, bx, by, &mut ux, &mut uy);
+            let (mut wx, mut wy) = ((bx as f64 + ux * 8.0 + 0.5) as i32, (by as f64 + uy * 8.0 + 0.5) as i32);
+            for d in [8.0, 6.0, 11.0, 4.0] {
+                let (x, y) = ((bx as f64 + ux * d + 0.5) as i32, (by as f64 + uy * d + 0.5) as i32);
+                if weitesFeld(welt, z, x, y) { wx = x; wy = y; break; }
+            }
+            let (b, h) = (z.breite, z.hoehe);
+            wx = wx.clamp(3, b - 4); wy = wy.clamp(3, h - 4);
+            let r = BASIS_WACHE_UMKREIS;
+            let warte = Rect::new(engine(welt, z, wx - 2, wy - 2), engine(welt, z, wx + 2, wy + 2));
+            let gebiet = Rect::new(engine(welt, z, (bx - r).max(1), (by - r).max(1)), engine(welt, z, (bx + r).min(b - 2), (by + r).min(h - 2)));
+            wachen(welt, g, warte, &[gebiet], 1);
+            heim(welt, z, pl.wx, pl.wy, pl.basis, None);
+            let grund = if hilfe[k] > 0 && hilfe[k] >= sk { hilfeWarum[k].clone() } else if sk > 0 { "schwaecher als die Startbasis".to_string() } else { "keine Gefahr mehr".to_string() };
+            melde(welt, z, "kampf", mapLynx, bx, by, &format!("Wache der Basis {} bei {},{}: {} Fahrzeug(e) (Warteplatz {},{}, {})", k, bx, by, n, wx, wy, grund));
+        }
+        if n == 0 && sk == 0 { BASIS_WACHE.with(|b| b.borrow_mut()[si][k] = (0, 0, 0)); }
+    }
+}
+
 /// Kampffahrzeuge ohne Gruppe zur Wache; Bestand der Gruppen zaehlen
 fn streunerAufnehmen(welt: &mut dyn Welt, z: &mut Zustand, t: i32, pl: &Plaetze, soll: &Soll) -> Bestand {
     let Plaetze { wx, wy, basis, .. } = *pl;
@@ -527,7 +652,7 @@ fn streunerAufnehmen(welt: &mut dyn Welt, z: &mut Zustand, t: i32, pl: &Plaetze,
         if u == z.garDran || u == z.garRaus { continue; }   // gehoert gerade der Garage
         if super::super::zweitbasis::nichtStart(&*welt, z, u) { continue; }   // Wache der zweiten Basis
         if inGruppeG(welt, z.wache, u) || inGruppeG(welt, z.sammel, u) || inGruppeG(welt, z.angriff, u) || inGruppeG(welt, z.angriff2, u) || inGruppeG(welt, z.eingreif, u) { continue; }
-        let mut aussen = false;
+        let mut aussen = basisWacheGruppen(z.spieler).into_iter().any(|g| inGruppeG(welt, g, u));
         for i in 0..6 { if aussen { break; } if z.aussenAn[i] != 0 && inGruppeG(welt, z.aussenGruppe[i], u) { aussen = true; } }
         if aussen || welt.GetCurAction(u) != moDone || welt.IsBusy(u) { continue; }
         let mut aufGebaeude = false;
@@ -682,6 +807,19 @@ fn abbruchGrund(welt: &mut dyn Welt, z: &mut Zustand, na: i32, nw: &mut i32) -> 
     }
     // Befehl der Mission: Rueckzug ab Verlustanteil, Ueberfall/Ziel -> nach dem Ziel heim
     if abbruch.is_none() { let mut n = 0; let jetzt = angriffWert(welt, z, &mut n); abbruch = super::super::befehl::abbruch(welt, z, jetzt); }
+    // Hilfe bei Angriff (op2-ki#11, Plan 01.12.): eine angegriffene Basis, der Wache und Tuerme nicht reichen -- die Truppe
+    // kehrt um, wenn der gerettete Wert die Kosten (Risiko, Ertrag des Angriffs) uebersteigt; nicht gegen einen Befehl der
+    // Mission. Je 400 Ticks geprueft. Danach verteilt basenVerteilen die Fahrzeuge aus der Wache an die Basis.
+    if abbruch.is_none() && !haelt && !super::super::befehl::angriffBefohlen(z) && welt.Tick() % 400 < TAKT {
+        let truppe = AngriffEnum(welt, z);
+        if let Some((k, dauer, warum)) = super::super::planung::angriffUmlenken(welt, z, &truppe) {
+            let n = truppe.iter().filter(|&&v| welt.IsLive(v) && kaempfer(welt, v)).count() as i32;
+            let bis = welt.Tick() + dauer;
+            UMGELENKT.with(|u| u.borrow_mut()[(z.spieler & 7) as usize] = (k, n, bis));
+            melde(welt, z, "kampf", mapLynx, z.bx, z.by, &warum);
+            abbruch = Some("Basis angegriffen: Hilfe durch die Angriffstruppe lohnt");
+        }
+    }
     // Rolle Pluenderer (kampf/pluendern.rs): Ziel zerstoert, kein lohnendes Folgeziel
     if abbruch.is_none() && z.pluenderHeim != 0 { z.pluenderHeim = 0; abbruch = Some("Pluendern: kein lohnendes Folgeziel -- heim"); }
     // Rust (Truppnetz): der gewaehlte Plan -- Rueckzug unter der Verlustschwelle, nach dem Ziel heim (wenn nicht weiter)

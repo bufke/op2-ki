@@ -50,6 +50,9 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
         if z.vorratCv > 0 && u == z.vorratCv { continue; }   // baut die Startbausaetze daneben   // Missionsmodus: Einheit der zweiten Basis
         if welt.GetType(u) == mapEarthworker && !inGruppe(welt, z.bau, u) { welt.TakeUnit(z.bau, u); continue; } // baut die Roehren
         if welt.GetType(u) != mapConVec { continue; }
+        // der Konvoi mit dem Bausatz einer Strukturfabrik (op2-ki#25): nicht in die Gruppe -- sonst baute sie ihn hier auf
+        // ("Bausatz liegt schon auf einem ConVec"), und aus einer Gruppe holen liess das Original abstuerzen
+        if super::super::zweitbasis::liefertKonvoi(p, u) { continue; }
         if !inGruppe(welt, z.bau, u) { welt.TakeUnit(z.bau, u); }
         let k = welt.GetCargo(u);
         // Nur ruhige ConVecs zaehlen: waehrend des Baus traegt der ConVec den Bausatz noch.
@@ -100,6 +103,8 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
             if let Some((j, i, typ, x0, y0)) = geteiltHaengt(z, t, geduld) {
                 for k in 0..z.anzahlPlaetze as usize { if z.plaetze[k].zustand == P_FAHRT || z.plaetze[k].zustand == P_BAUT { z.plaetze[k].zustand = P_FREI; } }
                 geteiltAufloesen(z, Some((j, i)));
+                // Risiko auf dem Weg (op2-ki#25): die Basis merkt sich den Abbruch fuer die Rechnung ihrer Bauweise
+                super::super::zweitbasis::abbruchMerken(p, j);
                 let g = z.bau; welt.Destroy(g); z.bauAn = 0;
                 if super::super::modus::vh(z).roehrenPflege {
                     for i in 0..z.anzahlRoehren.max(0) as usize { if z.roehren[i].zustand == 1 { z.roehren[i].zustand = 2; } }
@@ -182,6 +187,22 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
         if !w.warum.is_empty() && selten(welt, z, 0, 1500) { melde(welt, z, "warte", mapNone, z.bx, z.by, &format!("{}", w.warum)); }
         return;
     }
+    // Bedarfe je Basis (op2-ki#21, Modus A): ein spielerweiter Bau kommt an die Basis mit dem hoechsten Zweck Platz -- ist das
+    // eine andere, bekommt sie ihn als Auftrag (ihre Bauwahl, zweitbasis::basisWahl); die Startbasis wartet, solange er gilt
+    if basisNr(z) == 0 && !super::super::basiswahl::modusB(z) && super::super::basiswahl::spielerweit(w.typ) {
+        // derselbe Bau ist an einer anderen Basis schon aufgezeichnet (ihr Auftrag): erst wenn er steht, wieder waehlen
+        if super::super::hilfen::offenAndere(z, w.typ) > 0 { return; }
+        let t = welt.Tick();
+        if let Some(k) = super::super::basiswahl::ortFuerKolonie(z, t) {
+            let b = &mut z.basen[k];
+            if b.auftragTyp == 0 || t - b.auftragSeit > super::super::basiswahl::AUFTRAG_GILT {
+                b.auftragTyp = w.typ; b.auftragSeit = t;
+                let (bx, by) = (b.bx, b.by);
+                melde(welt, z, "bau", w.typ, bx, by, &format!("Auftrag an Basis {} (hoechster Zweck Platz): {}", k, w.warum));
+            }
+            if z.basen[k].auftragTyp == w.typ { return; }
+        }
+    }
     // Notfaelle kommen ohne Kostenpruefung aus bauWahl -- hier nachholen (nicht leistbar = warten)
     let kosten = welt.GetOreCost(w.typ, p);
     let kostenSelten = welt.GetRareOreCost(w.typ, p);
@@ -195,6 +216,9 @@ pub fn bauGruppe(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     if bauAufzeichnen(welt, z, w.typ, &w.warum) {
         z.letzterBau = welt.Tick();
         daten::bau(welt, z, l, w.typ, w.bereich);   // Datensammler, nur beobachten
+    } else if basisNr(z) == 0 && super::super::basiswahl::spielerweit(w.typ) && !(vorratAktiv(z) && !bausatzMoeglich(welt, z, w.typ)) {
+        // kein Bauplatz daheim fuer einen Kolonie-Bau: Stau fuer den Gruendungsplaner (Anlass Platzmangel, op2-ki#23; nur gemerkt)
+        super::super::gruendung::platzMangel(welt, z, w.typ);
     }
 }
 
