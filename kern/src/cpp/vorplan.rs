@@ -81,29 +81,36 @@ fn bedarf(welt: &mut dyn Welt, z: &Zustand, l: &Lage) -> Vec<(i32, i32)> {
 
 /// Erreichbarkeit: von der Basismitte ueber befahrbare Kacheln ausserhalb aller Grundflaechen -- erreicht die Suche eine
 /// Seitenkachel jedes Gebaeudes und Platzes? (Docks von Fabrik und Schmelze, Zufahrt fuer ConVecs.)
-fn alleErreichbar(welt: &mut dyn Welt, z: &Zustand, hin: &[Rechteck], nh: i32, ab: usize) -> bool {
+/// `fahr`: befahrbar je Kachel, beim ersten Aufruf eines Plans gelesen (die Karte aendert sich waehrend `planen` nicht).
+fn alleErreichbar(welt: &mut dyn Welt, z: &Zustand, hin: &[Rechteck], nh: i32, ab: usize, fahr: &mut Vec<i8>) -> bool {
     let B = z.breite.min(256); let H = z.hoehe.min(256);
     let n = (B * H).max(0) as usize;
+    if fahr.len() != n {
+        fahr.clear(); fahr.resize(n, 0);
+        for y in 0..H { for x in 0..B {
+            if aufKarte(welt, z, x, y, 1) { let c = zelle(welt, z, x, y); fahr[(y * B + x) as usize] = zelleBefahrbar(welt, c) as i8; }
+        } }
+    }
+    let mut mask: Vec<u8> = fahr.iter().map(|&f| f as u8).collect();
+    for r in &hin[..nh.max(0) as usize] {
+        for y in r.y0.max(0)..(r.y0 + r.h).min(H) { for x in r.x0.max(0)..(r.x0 + r.w).min(B) { mask[(y * B + x) as usize] = 0; } }
+    }
+    let frei = |x: i32, y: i32| x >= 0 && y >= 0 && x < B && y < H && mask[(y * B + x) as usize] != 0;
     let mut zu = vec![false; n];
-    let frei = |welt: &mut dyn Welt, x: i32, y: i32| -> bool {
-        if x < 0 || y < 0 || x >= B || y >= H || !aufKarte(welt, z, x, y, 1) { return false; }
-        let c = zelle(welt, z, x, y);
-        zelleBefahrbar(welt, c) && !super::bau::belegt(welt, hin, nh, x, y)
-    };
     // Start: freie Kacheln rings um die Kommandozentrale (die Mitte selbst ist Gebaeude)
     let mut q: Vec<(i32, i32)> = Vec::new();
     for dy in -4..=4 { for dx in -4..=4 {
         let (x, y) = (z.bx + dx, z.by + dy);
-        if frei(welt, x, y) && !zu[(y * B + x) as usize] { zu[(y * B + x) as usize] = true; q.push((x, y)); }
+        if frei(x, y) && !zu[(y * B + x) as usize] { zu[(y * B + x) as usize] = true; q.push((x, y)); }
     } }
     let mut k = 0;
     while k < q.len() {
         let (x, y) = q[k]; k += 1;
         for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let (nx, ny) = (x + dx, y + dy);
-            if nx < 0 || ny < 0 || nx >= B || ny >= H { continue; }
+            if !frei(nx, ny) { continue; }
             let i = (ny * B + nx) as usize;
-            if zu[i] || !frei(welt, nx, ny) { continue; }
+            if zu[i] { continue; }
             zu[i] = true; q.push((nx, ny));
         }
     }
@@ -148,7 +155,8 @@ pub fn planen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
     let mut nh = hindernisse(welt, z, &mut hin, 150);    // ohne Plan (gerade geleert)
     let abst = super::bau::netzAbstand(welt, z, &hin, nh);
     // Ist schon heute ein Gebaeude zugebaut, pruefen die neuen Plaetze nur sich und die anderen neuen.
-    let ab = if alleErreichbar(welt, z, &hin, nh, 0) { 0 } else { nh as usize };
+    let mut fahr: Vec<i8> = Vec::new();
+    let ab = if alleErreichbar(welt, z, &hin, nh, 0, &mut fahr) { 0 } else { nh as usize };
     let bb = z.breite.min(256);
     let ziele = netzZiele(welt, z);
     let mut neu: Vec<PlanPlatz> = Vec::new();
@@ -163,7 +171,7 @@ pub fn planen(welt: &mut dyn Welt, z: &mut Zustand, l: &Lage) {
             let mut gesetzt = false;
             for &(_, x0, y0) in kand.iter().take(12) {
                 hin[nh as usize] = Rechteck { x0, y0, w: g.w, h: g.h, stutzen: false };
-                if alleErreichbar(welt, z, &hin, nh + 1, ab) {
+                if alleErreichbar(welt, z, &hin, nh + 1, ab, &mut fahr) {
                     nh += 1;
                     neu.push(PlanPlatz { typ, x0, y0, w: g.w, h: g.h });
                     gesetzt = true;
