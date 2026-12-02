@@ -8,15 +8,18 @@ pub type TextFn = unsafe extern "C" fn(code: i32, s: *const u8, n: i32);
 pub type LesenFn = unsafe extern "C" fn(name: *const u8, nn: i32, out: *mut u8, max: i32) -> i32;
 pub type SchreibenFn = unsafe extern "C" fn(name: *const u8, nn: i32, s: *const u8, n: i32);
 #[repr(C)] #[derive(Clone, Copy)] pub struct Api { pub ruf: RufFn, pub text: TextFn, pub lesen: LesenFn, pub schreiben: SchreibenFn }
-pub struct ExternWelt { pub api: Api, puf: std::cell::RefCell<Vec<i32>> }
+/// `tick`, `eden`: Tick() und IsEden(p) aendern sich waehrend eines Einstiegs nicht; je Einstieg einmal gefragt
+/// (`neuer_schritt` am Anfang jedes Einstiegs leert sie).
+pub struct ExternWelt { pub api: Api, puf: std::cell::RefCell<Vec<i32>>, tick: std::cell::Cell<Option<i32>>, eden: std::cell::Cell<[i8; 8]> }
 impl ExternWelt {
-    pub fn neu(api: Api) -> Self { ExternWelt { api, puf: std::cell::RefCell::new(vec![0; 4096]) } }
+    pub fn neu(api: Api) -> Self { ExternWelt { api, puf: std::cell::RefCell::new(vec![0; 4096]), tick: std::cell::Cell::new(None), eden: std::cell::Cell::new([-1; 8]) } }
+    pub fn neuer_schritt(&self) { self.tick.set(None); self.eden.set([-1; 8]); }
     fn r(&self, code: i32, a: &[i32]) -> i32 { let mut o = self.puf.borrow_mut(); unsafe { (self.api.ruf)(code, a.as_ptr(), a.len() as i32, o.as_mut_ptr(), o.len() as i32) } }
     fn rv(&self, code: i32, a: &[i32]) -> Vec<i32> { let mut o = self.puf.borrow_mut(); let n = unsafe { (self.api.ruf)(code, a.as_ptr(), a.len() as i32, o.as_mut_ptr(), o.len() as i32) }; o[..n.max(0) as usize].to_vec() }
     fn rl(&self, code: i32, a: &[i32]) -> Loc { let v = self.rv(code, a); if v.len() >= 2 { Loc::new(v[0], v[1]) } else { Loc::default() } }
 }
 impl Welt for ExternWelt {
-    fn Tick(&self) -> i32 { self.r(0, &[]) }
+    fn Tick(&self) -> i32 { if let Some(t) = self.tick.get() { return t; } let t = self.r(0, &[]); self.tick.set(Some(t)); t }
     fn NoPlayers(&self) -> i32 { self.r(1, &[]) }
     fn LocalPlayer(&self) -> i32 { self.r(2, &[]) }
     fn GetRand(&mut self, range: i32) -> i32 { self.r(3, &[range]) }
@@ -103,7 +106,7 @@ impl Welt for ExternWelt {
     fn GetTechCount(&self) -> i32 { self.r(80, &[]) }
     fn GetTechInfo(&self, i: i32) -> TechInfo { let v = self.rv(81, &[i]); if v.is_empty() || v[0] == 0 { return TechInfo::default(); } TechInfo { valid: true, id: v[1], category: v[2], eden_cost: v[3], plymouth_cost: v[4], lab: v[5], max_scientists: v[6], required: Voraus::aus(&v[8..(8 + v[7].max(0) as usize).min(v.len())]) } }
     fn GetPlayerHasTech(&self, i: i32, p: i32) -> bool { self.r(82, &[i, p]) != 0 }
-    fn IsEden(&self, p: i32) -> bool { self.r(83, &[p]) != 0 }
+    fn IsEden(&self, p: i32) -> bool { let mut e = self.eden.get(); if let Some(v) = e.get(p as usize).filter(|v| **v >= 0) { return *v == 1; } let v = self.r(83, &[p]) != 0; if let Some(x) = e.get_mut(p as usize) { *x = v as i8; self.eden.set(e); } v }
     fn Ore(&self, p: i32) -> i32 { self.r(84, &[p]) }
     fn RareOre(&self, p: i32) -> i32 { self.r(85, &[p]) }
     fn FoodStored(&self, p: i32) -> i32 { self.r(86, &[p]) }

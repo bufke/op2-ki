@@ -277,9 +277,12 @@ def rust(ms):
          'pub type LesenFn = unsafe extern "C" fn(name: *const u8, nn: i32, out: *mut u8, max: i32) -> i32;',
          'pub type SchreibenFn = unsafe extern "C" fn(name: *const u8, nn: i32, s: *const u8, n: i32);',
          '#[repr(C)] #[derive(Clone, Copy)] pub struct Api { pub ruf: RufFn, pub text: TextFn, pub lesen: LesenFn, pub schreiben: SchreibenFn }',
-         'pub struct ExternWelt { pub api: Api, puf: std::cell::RefCell<Vec<i32>> }',
+         '/// `tick`, `eden`: Tick() und IsEden(p) aendern sich waehrend eines Einstiegs nicht; je Einstieg einmal gefragt',
+         '/// (`neuer_schritt` am Anfang jedes Einstiegs leert sie).',
+         'pub struct ExternWelt { pub api: Api, puf: std::cell::RefCell<Vec<i32>>, tick: std::cell::Cell<Option<i32>>, eden: std::cell::Cell<[i8; 8]> }',
          'impl ExternWelt {',
-         '    pub fn neu(api: Api) -> Self { ExternWelt { api, puf: std::cell::RefCell::new(vec![0; 4096]) } }',
+         '    pub fn neu(api: Api) -> Self { ExternWelt { api, puf: std::cell::RefCell::new(vec![0; 4096]), tick: std::cell::Cell::new(None), eden: std::cell::Cell::new([-1; 8]) } }',
+         '    pub fn neuer_schritt(&self) { self.tick.set(None); self.eden.set([-1; 8]); }',
          '    fn r(&self, code: i32, a: &[i32]) -> i32 { let mut o = self.puf.borrow_mut(); unsafe { (self.api.ruf)(code, a.as_ptr(), a.len() as i32, o.as_mut_ptr(), o.len() as i32) } }',
          '    fn rv(&self, code: i32, a: &[i32]) -> Vec<i32> { let mut o = self.puf.borrow_mut(); let n = unsafe { (self.api.ruf)(code, a.as_ptr(), a.len() as i32, o.as_mut_ptr(), o.len() as i32) }; o[..n.max(0) as usize].to_vec() }',
          '    fn rl(&self, code: i32, a: &[i32]) -> Loc { let v = self.rv(code, a); if v.len() >= 2 { Loc::new(v[0], v[1]) } else { Loc::default() } }',
@@ -297,6 +300,11 @@ def rust(ms):
                     'Some(String::from_utf8_lossy(&b).into_owned()) }')
         elif name == 'dateiSchreiben':
             body = 'unsafe { (self.api.schreiben)(name.as_ptr(), name.len() as i32, text.as_ptr(), text.len() as i32) }'
+        elif name == 'Tick':
+            body = f'if let Some(t) = self.tick.get() {{ return t; }} let t = self.r({i}, &[]); self.tick.set(Some(t)); t'
+        elif name == 'IsEden':
+            body = (f'let mut e = self.eden.get(); if let Some(v) = e.get(p as usize).filter(|v| **v >= 0) {{ return *v == 1; }} '
+                    f'let v = self.r({i}, &[{args}]) != 0; if let Some(x) = e.get_mut(p as usize) {{ *x = v as i8; self.eden.set(e); }} v')
         elif rueck == 'Vec<Id>':
             body = f'self.rv({i}, &[{args}])'
         elif rueck == 'Loc':

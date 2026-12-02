@@ -36,6 +36,7 @@ pub unsafe extern "C" fn ki2_start(h: *mut Ki2, spieler: i32, ux: i32, uy: i32, 
     ausruestung: i32, ziel: i32, start_stufe: i32, ziel_wert: i32) {
     let Some(k) = h.as_mut() else { return };
     let mut z = Zustand::null();
+    k.welt.neuer_schritt();
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         cpp::start(&mut k.welt, &mut z, spieler, cpp::welt::Loc::new(ux, uy), breite, hoehe, x, y, ausruestung != 0, ziel, start_stufe, ziel_wert);
     }));
@@ -53,6 +54,7 @@ pub unsafe extern "C" fn ki2_schritt(h: *mut Ki2, spieler: i32) {
     let Ki2 { welt, z } = k;
     let Some((_, zs)) = z.iter_mut().find(|(p, _)| *p == spieler) else { return };
     cpp::globale::g_kraftSpieler.with(|g| g.set(spieler));
+    welt.neuer_schritt();
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cpp::schritt(welt, zs)));
     if let Err(e) = r {
         let m = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
@@ -72,6 +74,7 @@ pub unsafe extern "C" fn ki2_befehl(h: *mut Ki2, spieler: i32, text: *const u8, 
     let Ki2 { welt, z } = k;
     let Some((_, zs)) = z.iter_mut().find(|(p, _)| *p == spieler) else { return };
     cpp::globale::g_kraftSpieler.with(|g| g.set(spieler));
+    welt.neuer_schritt();
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cpp::befehl::befehl(welt, zs, &t)));
     if r.is_err() { op2ki::cpp::welt::Welt::logZeile(welt, &format!("Rust-KI 2: Absturz in befehl (Spieler {spieler})")); }
 }
@@ -85,5 +88,6 @@ pub unsafe extern "C" fn ki2_status(h: *mut Ki2, spieler: i32, code: i32) -> i32
     let Ki2 { welt, z } = k;
     let Some((_, zs)) = z.iter_mut().find(|(p, _)| *p == spieler) else { return 0 };
     cpp::globale::g_kraftSpieler.with(|g| g.set(spieler));
+    welt.neuer_schritt();
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cpp::befehl::status(welt, zs, code))).unwrap_or(0)
 }
